@@ -166,7 +166,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
         {
             "key": "test-static-analysis",
             "label": "Pull Request (C++)",
-            "event": "pull_request_target",
+            "event": "pull_request",
             "workflow_file": CPP_WORKFLOW_FILE,
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
@@ -175,13 +175,13 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/test.yml"
-                "?query=event%3Apull_request_target"
+                "?query=event%3Apull_request"
             ),
         },
         {
             "key": "test-branch-fork",
             "label": "Fork Pull Request (C++)",
-            "event": "pull_request_target",
+            "event": "pull_request",
             "workflow_file": CPP_WORKFLOW_FILE,
             "head_repo": "JacobDTest/TestRepo",
             "head_owner": "JacobDTest",
@@ -190,7 +190,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/test.yml"
-                "?query=event%3Apull_request_target"
+                "?query=event%3Apull_request"
             ),
         },
         {
@@ -211,7 +211,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
         {
             "key": "test-static-analysis-python",
             "label": "Pull Request (Python)",
-            "event": "pull_request_target",
+            "event": "pull_request",
             "workflow_file": PYTHON_WORKFLOW_FILE,
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
@@ -220,13 +220,13 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/test_python.yml"
-                "?query=event%3Apull_request_target"
+                "?query=event%3Apull_request"
             ),
         },
         {
             "key": "test-branch-fork-python",
             "label": "Fork Pull Request (Python)",
-            "event": "pull_request_target",
+            "event": "pull_request",
             "workflow_file": PYTHON_WORKFLOW_FILE,
             "head_repo": "JacobDTest/TestRepo",
             "head_owner": "JacobDTest",
@@ -235,7 +235,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/test_python.yml"
-                "?query=event%3Apull_request_target"
+                "?query=event%3Apull_request"
             ),
         },
     ]
@@ -275,7 +275,7 @@ def matching_run(run: dict[str, Any], scenario: dict[str, Any], triggered_at: da
         return False
 
     shas = candidate_head_shas(run)
-    if scenario["event"] == "push" and shas and scenario["head_sha"] not in shas:
+    if scenario["head_sha"] not in shas:
         return False
 
     repos = candidate_head_repos(run)
@@ -300,6 +300,7 @@ def find_matching_run(
 def extract_run_metadata(run: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": run["id"],
+        "workflow_id": run["workflow_id"],
         "html_url": run["html_url"],
         "status": run["status"],
         "conclusion": run.get("conclusion"),
@@ -347,6 +348,18 @@ def find_matching_comments(
     return latest_by_title
 
 
+def fork_result_comments(token: str, pr_number: int, run: dict[str, Any]) -> list[dict[str, str]]:
+    expected = (
+        f"<!-- static-analysis-workflow-{run['workflow_id']} -->\n"
+        f"Static analysis **{run['conclusion']}**. [View the report]({run['html_url']})."
+    )
+    return [
+        {"title": "Analysis report", "url": comment["html_url"]}
+        for comment in list_issue_comments(token, TEST_REPO, pr_number)
+        if (comment.get("user") or {}).get("login") == "github-actions[bot]" and comment.get("body") == expected
+    ]
+
+
 def find_comment_links(
     token: str, pr_number: int, run_metadata: dict[str, Any], titles: list[str]
 ) -> list[dict[str, Any]]:
@@ -384,7 +397,7 @@ def collect_status(args: argparse.Namespace) -> int:
             )
             scenario["run"] = extract_run_metadata(run) if run else None
 
-            if scenario["event"] == "pull_request_target":
+            if scenario["event"] == "pull_request":
                 pr = find_pr_for_head(
                     args.token, scenario["head_owner"], scenario["head_branch"]
                 )
@@ -403,12 +416,16 @@ def collect_status(args: argparse.Namespace) -> int:
                     all_ready = False
 
                 if scenario["pr"] and run_metadata and run_metadata["status"] == "completed":
-                    scenario["comment_links"] = find_comment_links(
-                        args.token,
-                        scenario["pr"]["number"],
-                        run_metadata,
-                        scenario["comment_titles"],
-                    )
+                    pr_number = scenario["pr"]["number"]
+                    if scenario["head_repo"] != TEST_REPO:
+                        scenario["comment_links"] = fork_result_comments(args.token, pr_number, run_metadata)
+                        # The trusted publisher starts after the analysis run finishes.
+                        if len(scenario["comment_links"]) != 1:
+                            all_ready = False
+                    else:
+                        scenario["comment_links"] = find_comment_links(
+                            args.token, pr_number, run_metadata, scenario["comment_titles"]
+                        )
                 else:
                     scenario["comment_links"] = []
 
@@ -457,7 +474,7 @@ def scenario_verification_error(scenario: dict[str, Any]) -> str | None:
     if run["status"] != "completed":
         return "workflow run did not complete"
 
-    if scenario["event"] != "pull_request_target":
+    if scenario["event"] != "pull_request":
         return None
 
     if scenario.get("pr") is None:
@@ -482,7 +499,7 @@ def display_status(scenario: dict[str, Any]) -> str:
     if run is None:
         return "Waiting"
 
-    if scenario["event"] == "pull_request_target":
+    if scenario["event"] == "pull_request":
         return "Comments captured"
 
     if run.get("conclusion") == "success":
@@ -553,7 +570,7 @@ def render_pr_link(scenario: dict[str, Any]) -> str:
     if pr is not None:
         return render_link_cell("PR", pr["html_url"])
 
-    if scenario["event"] == "pull_request_target":
+    if scenario["event"] == "pull_request":
         return "not found"
 
     return "n/a"
@@ -600,7 +617,7 @@ def verify_comments(args: argparse.Namespace) -> int:
     diff_output_lines = []
 
     for scenario in status_data["scenarios"]:
-        if scenario["event"] != "pull_request_target":
+        if scenario["event"] != "pull_request":
             continue
 
         run = scenario.get("run")
@@ -609,6 +626,11 @@ def verify_comments(args: argparse.Namespace) -> int:
             failures.append(
                 f"{scenario['label']}: can not verify comments without a completed run and PR"
             )
+            continue
+
+        if scenario["head_repo"] != TEST_REPO:
+            if len(fork_result_comments(args.token, pr["number"], run)) != 1:
+                failures.append(f"{scenario['label']}: expected one publisher comment linking to this run")
             continue
 
         pr_comments = list_issue_comments(args.token, TEST_REPO, pr["number"])

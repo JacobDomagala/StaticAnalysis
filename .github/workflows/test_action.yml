@@ -67,7 +67,7 @@ jobs:
           git push -f
           echo "test_static_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-          # test pull_request_target
+          # Trigger the fork PR analysis and its separate result publisher
           git clone "https://${{secrets.TOKEN}}@github.com/JacobDTest/TestRepo.git"
           cd TestRepo
           git checkout test-branch-fork
