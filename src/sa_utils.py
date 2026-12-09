@@ -1,8 +1,11 @@
 import ast
 import os
+import shlex
 import re
 import subprocess
 import argparse
+
+from urllib.parse import quote
 
 from github import Github
 
@@ -247,8 +250,10 @@ def is_excluded_dir(line):
     if not exclude_dir:
         return False
 
-    excluded_dirs = [_normalize_excluded_dir(path) for path in exclude_dir.split()]
-    result = any(line.startswith(excluded_dir) for excluded_dir in excluded_dirs)
+    excluded_dirs = [_normalize_excluded_dir(path) for path in shlex.split(exclude_dir)]
+    result = any(
+        line.startswith(excluded_dir + os.sep) for excluded_dir in excluded_dirs
+    )
 
     debug_print(f"{line} and {excluded_dirs} with result {result}")
 
@@ -403,7 +408,7 @@ def generate_output(
                 )
             file_content = "".join(modified_content)
 
-            file_url = f"https://github.com/{REPO_NAME}/blob/{SHA}/{file_path}#L{file_line_start}"
+            file_url = f"https://github.com/{REPO_NAME}/blob/{SHA}/{quote(file_path)}#L{file_line_start}"
             new_line = (
                 "\n\n------"
                 f"\n\n <b><i>Issue found in file</b></i> [{REPO_NAME}/{file_path}]({file_url})\n"
@@ -415,7 +420,7 @@ def generate_output(
 
         else:
             new_line = (
-                f"\n\nhttps://github.com/{REPO_NAME}/blob/{SHA}/{file_path}"
+                f"\n\nhttps://github.com/{REPO_NAME}/blob/{SHA}/{quote(file_path)}"
                 f"#L{file_line_start}-L{file_line_end} {description} <br>\n"
             )
     else:
@@ -443,22 +448,14 @@ def extract_info(line, prefix):
         - file_line_end (int): The ending line number of the issue.
     """
 
-    # Clean up line
-    line = line.replace(prefix, "").lstrip("/")
-
-    # Get the line starting position /path/to/file:line and trim it
-    file_path_end_idx = line.index(":")
-    file_path = line[:file_path_end_idx]
-
-    # Extract the lines information
-    line = line[file_path_end_idx + 1 :]
-
-    # Get line (start, end)
-    file_line_start = int(line[: line.index(":")])
+    location = re.match(
+        r"(.+?):(\d+):(?:\d+:)? (.*)", line.removeprefix(prefix).lstrip("/"), re.DOTALL
+    )
+    if location is None:
+        return None
+    file_path, line_number, issue_description = location.groups()
+    file_line_start = int(line_number)
     file_line_end = get_file_line_end(file_path, file_line_start)
-
-    # Get content of the issue
-    issue_description = line[line.index(" ") + 1 :]
     is_note = issue_description.startswith("note:")
 
     return (file_path, is_note, file_line_start, file_line_end, issue_description)

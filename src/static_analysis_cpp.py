@@ -37,13 +37,16 @@ def create_comment_for_output(
 
     for line in tool_output:
         if line.startswith(prefix) and not utils.is_excluded_dir(line):
+            diagnostic = utils.extract_info(line, prefix)
+            if diagnostic is None:
+                continue
             (
                 file_path,
                 is_note,
                 file_line_start,
                 file_line_end,
                 issue_description,
-            ) = utils.extract_info(line, prefix)
+            ) = diagnostic
 
             # In case where we only output to console, skip the next part
             if output_to_console:

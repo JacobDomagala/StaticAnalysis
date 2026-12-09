@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+from src import run_analysis
 
 
 @pytest.fixture(name="report_utils")
@@ -36,10 +37,19 @@ def test_pr_diff_from_outside_checkout(tmp_path, monkeypatch, report_utils):
     (checkout / filename).write_text("a = 1\nb = 2\n", encoding="utf-8")
     git("commit", "-qam", "head")
     head = git("rev-parse", "HEAD")
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": head}}}),
+        encoding="utf-8",
+    )
+
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("INPUT_REPORT_PR_CHANGES_ONLY", "true")
     monkeypatch.setattr(report_utils, "WORK_DIR", str(checkout))
     monkeypatch.setattr(report_utils, "LANG", "python")
 
+    assert run_analysis.pr_selection(checkout) == ([filename], base, head)
     assert report_utils.get_changed_files(base, head) == {filename: [2]}
 
 
