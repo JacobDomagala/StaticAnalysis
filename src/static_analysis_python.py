@@ -190,4 +190,4 @@ if __name__ == "__main__":
         comment_body_in = prepare_comment_body(pylint_comment, pylint_issues_found)
         utils.create_or_edit_comment(comment_body_in)
 
-    sys.exit(pylint_issues_found)
+    sys.exit(int(bool(pylint_issues_found)))

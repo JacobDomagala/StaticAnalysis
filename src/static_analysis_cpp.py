@@ -248,4 +248,4 @@ if __name__ == "__main__":
         )
         utils.create_or_edit_comment(comment_body_in)
 
-    sys.exit(cppcheck_issues_found_in + clang_tidy_issues_found_in)
+    sys.exit(int(bool(cppcheck_issues_found_in or clang_tidy_issues_found_in)))
