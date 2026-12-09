@@ -1,7 +1,10 @@
 import importlib
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -60,3 +63,54 @@ def test_fork_snippet_at_eof(tmp_path, monkeypatch, report_utils, example):
     assert "diagnostic" in output
     assert expected in output
     assert ("<---- HERE" in output) == bool(expected)
+
+
+def test_fork_publishes_to_summary(tmp_path, monkeypatch, report_utils):
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("SA_FORK_HEAD_SHA", "fork-head")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    with patch.object(report_utils, "Github") as github:
+        report_utils.create_or_edit_comment("fork report")
+        github.assert_not_called()
+    assert summary.read_text(encoding="utf-8") == "fork report\n"
+
+
+@pytest.mark.parametrize("event", ["pull_request_target", "pull_request"])
+def test_privileged_fork_rejected_before_init(tmp_path, event):
+    payload = tmp_path / "event.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "base": {"repo": {"id": 1}},
+                    "head": {"repo": {"id": 2}, "sha": "abc"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "init.sh").write_text("touch initialized\n", encoding="utf-8")
+    entrypoint = Path(__file__).resolve().parents[1] / "entrypoint.sh"
+    result = subprocess.run(
+        ["bash", entrypoint],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_EVENT_PATH": str(payload),
+            "GITHUB_WORKSPACE": str(tmp_path),
+            "INPUT_INIT_SCRIPT": "init.sh",
+            "INPUT_GITHUB_TOKEN": "fixture",
+        },
+    )
+    assert result.returncode != 0
+    assert (
+        "read-only pull_request"
+        if event == "pull_request_target"
+        else "empty github_token"
+    ) in result.stderr
+    assert not (tmp_path / "initialized").exists()
+    assert not (tmp_path / "build").exists()

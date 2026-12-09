@@ -3,6 +3,13 @@
 
 set -e
 
+# A target event has the base repository's security context. Reject it before
+# installing packages, sourcing initialization scripts, or touching the checkout.
+if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
+    echo "Use a read-only pull_request workflow for analysis and a separate workflow_run publisher." >&2
+    exit 1
+fi
+
 export TERM=xterm-color
 
 debug_print() {
@@ -14,6 +21,28 @@ debug_print() {
 if [ "$RUNNER_DEBUG" = "1" ]; then
     export INPUT_VERBOSE="true"
     debug_print "Runner is running in debug mode - enabling verbose output"
+fi
+
+unset SA_FORK_HEAD_SHA
+if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+    # Use runner event metadata before executing any code from the checkout.
+    SA_FORK_HEAD_SHA=$(python3 -I - "$GITHUB_EVENT_PATH" <<'PYTHON'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as event:
+    pr = json.load(event)["pull_request"]
+    if pr["head"]["repo"]["id"] != pr["base"]["repo"]["id"]:
+        print(pr["head"]["sha"])
+PYTHON
+    )
+    if [[ -n "$SA_FORK_HEAD_SHA" ]]; then
+        if [[ -n "$INPUT_GITHUB_TOKEN" ]]; then
+            echo "Fork analysis requires an empty github_token input." >&2
+            exit 1
+        fi
+        export SA_FORK_HEAD_SHA
+    fi
 fi
 
 print_to_console=${INPUT_FORCE_CONSOLE_PRINT}
@@ -41,20 +70,17 @@ debug_print "Repo = ${INPUT_PR_REPO}  PR_HEAD = ${INPUT_PR_HEAD} event name = ${
 use_extra_directory=false
 original_root_dir="$GITHUB_WORKSPACE"
 
-# This is useful when running this Action from fork (together with [pull_request_target])
-if [ "$GITHUB_EVENT_NAME" = "pull_request_target" ] && [ -n "$INPUT_PR_REPO" ]; then
-    debug_print "Running in [pull_request_target] event! Cloning the Head repo ..."
-    [ ! -d 'pr_tree' ] && git clone "https://www.github.com/$INPUT_PR_REPO" pr_tree
-    cd pr_tree || exit
-    git checkout "$INPUT_PR_HEAD"
-    use_extra_directory=true
-
-    # Override commit SHA, in order to get the correct code snippet
-    NEW_GITHUB_SHA=$(git rev-parse HEAD)
-
-    export GITHUB_SHA=$NEW_GITHUB_SHA
-    pwd=$(pwd)
-    export GITHUB_WORKSPACE=$pwd
+if [[ -n "$SA_FORK_HEAD_SHA" ]]; then
+    GITHUB_SHA=$(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+    export GITHUB_SHA
+    if [[ "$SA_FORK_HEAD_SHA" == "$GITHUB_SHA" ]]; then
+        use_extra_directory=true
+    fi
+    if [[ -z "$GITHUB_STEP_SUMMARY" ]]; then
+        print_to_console=true
+    fi
+elif [[ -z "$INPUT_GITHUB_TOKEN" ]]; then
+    print_to_console=true
 fi
 
 preselected_files=""

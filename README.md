@@ -18,6 +18,26 @@ For further information and guidance on setup and various inputs, please see the
 
 The created comment will include code snippets and issue descriptions. When this action runs for the first time on a pull request, it creates a comment with the initial analysis results. Subsequent runs will update this same comment with the latest status.
 
+Fork pull requests run under `pull_request` with `permissions: { contents: read }`, checkout credentials disabled, and an empty `github_token` (the default for forks). The action writes the report to the job summary. With `force_console_print: true`, it writes to the log. Use `fetch-depth: 0` for PR-only analysis. Same-repository PRs can post directly when the job has `pull-requests: write` and console mode is off.
+
+### Migrating fork workflows
+
+Change the analysis trigger from `pull_request_target` to `pull_request`. The action rejects the old trigger before running project code. To post a link to each fork report, add the following second workflow to your default branch. Set `workflows` to the exact name of the analysis workflow. The publisher uses GitHub's run metadata to identify the open PR at the analyzed head commit. It never checks out the PR or downloads its artifacts. See [GitHub’s guidance on privileged workflows](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+
+```yaml
+name: Publish static analysis
+on:
+  workflow_run:
+    workflows: ["Static Analysis"]
+    types: [completed]
+
+jobs:
+  publish:
+    permissions:
+      pull-requests: write
+    uses: JacobDomagala/StaticAnalysis/.github/workflows/publish-fork-result.yml@master
+```
+
 Note that the number of detected issues might cause the comment's body to exceed GitHub's character limit (currently 65,536 characters) per PR comment. If this occurs, the comment will contain issues up to the limit and indicate that the character limit was reached.
 
 ---
@@ -40,7 +60,7 @@ For non-pull request events, the output will be printed directly to the GitHub A
 
 # C++
 
-While it's recommended that your project is CMake-based, it's not strictly required (see the [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) section below). We also recommend using a `.clang-tidy` file in your repository's root directory. If your project requires additional packages, you can install them using the `apt_pckgs` and/or `init_script` input variables (see the [**Workflow example**](https://github.com/JacobDomagala/StaticAnalysis#workflow-example) or [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) sections below). If your repository allows contributions from forks, you must use this Action with the `pull_request_target` trigger event, as the GitHub API won't allow PR comments otherwise.
+While it's recommended that your project is CMake-based, it's not strictly required (see the [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) section below). We also recommend using a `.clang-tidy` file in your repository's root directory. If your project requires additional packages, you can install them using the `apt_pckgs` and/or `init_script` input variables (see the [**Workflow example**](https://github.com/JacobDomagala/StaticAnalysis#workflow-example) or [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) sections below).
 
 By default, **cppcheck** runs with the following flags:
 ```--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive```
@@ -80,18 +100,20 @@ on:
       - master
       - main
 
-  # Uses 'pull_request_target' to allow analysis of forked repositories.
-  # Output will be shown in PR comments (unless 'force_console_print' is used).
-  pull_request_target:
-    branches:
-      - "*"
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   static_analysis:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 0
 
     - name: setup init_script
       shell: bash
@@ -111,6 +133,7 @@ jobs:
       uses: JacobDomagala/StaticAnalysis@master
       with:
         language: c++
+        github_token: ''
 
         # Exclude any issues found in ${Project_root_dir}/lib
         exclude_dir: lib
@@ -134,7 +157,7 @@ jobs:
 
 | Name                    | Description                        | Default value |
 |-------------------------|------------------------------------|---------------|
-| `github_token`          | Github token used for Github API requests |`${{github.token}}`|
+| `github_token`          | Github token used for Github API requests |`github.token` for trusted runs, empty for fork PRs|
 | `pr_num`                | Pull request number for which the comment will be created |`${{github.event.pull_request.number}}`|
 | `comment_title`         | Title for comment with the raport. This should be an unique name | `Static analysis result` |
 | `exclude_dir`           | Directory which should be excluded from the raport | `<empty>` |
@@ -159,7 +182,7 @@ jobs:
 ## Workflow example
 
 ```yml
-name: Static analysis
+name: Static Analysis
 
 on:
   push:
@@ -167,17 +190,24 @@ on:
       - master
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Run Linter
     runs-on: ubuntu-20.04
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - name: CodeQuality
         uses: JacobDomagala/StaticAnalysis@master
         with:
           language: "Python"
+          github_token: ''
           pylint_args: "--rcfile=.pylintrc --recursive=true"
           python_dirs: "src test"
 ```
@@ -186,7 +216,7 @@ jobs:
 
 | Name                    | Description                        | Default value |
 |-------------------------|------------------------------------|---------------|
-| `github_token`          | Github token used for Github API requests |`${{github.token}}`|
+| `github_token`          | Github token used for Github API requests |`github.token` for trusted runs, empty for fork PRs|
 | `pr_num`                | Pull request number for which the comment will be created |`${{github.event.pull_request.number}}`|
 | `comment_title`         | Title for comment with the raport. This should be an unique name | `Static analysis result` |
 | `exclude_dir`           | Directory which should be excluded from the raport | `<empty>` |

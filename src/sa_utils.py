@@ -320,6 +320,12 @@ def create_or_edit_comment(comment_body):
     - None.
     """
 
+    if os.getenv("SA_FORK_HEAD_SHA"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(comment_body + "\n")
+        print(comment_body)
+        return
+
     github = Github(GITHUB_TOKEN)
     repo = github.get_repo(TARGET_REPO_NAME)
     pull_request = repo.get_pull(int(PR_NUM))
@@ -374,7 +380,7 @@ def generate_output(
 
     if not is_note:
         prefix, file_path = prefix_and_file_path
-        if TARGET_REPO_NAME != REPO_NAME:
+        if TARGET_REPO_NAME != REPO_NAME or os.getenv("SA_FORK_HEAD_SHA"):
             if file_path not in FILES_WITH_ISSUES:
                 try:
                     with open(f"{prefix}/{file_path}", encoding="utf-8") as file:
