@@ -16,7 +16,7 @@ COMMENT_TITLE = os.getenv("INPUT_COMMENT_TITLE", "Static Analysis")
 ONLY_PR_CHANGES = os.getenv("INPUT_REPORT_PR_CHANGES_ONLY", "False").lower()
 VERBOSE = os.getenv("INPUT_VERBOSE", "False").lower() == "true"
 LANG = os.getenv("INPUT_LANGUAGE", "c++").lower()
-FILES_WITH_ISSUES = {}
+FILES_WITH_ISSUES: dict[str, list[str]] = {}
 
 # Max characters per comment - 65536
 # Make some room for HTML tags and error message
@@ -350,7 +350,6 @@ def generate_output(
       FILES_WITH_ISSUES, and SHA which should be set before calling this function.
     """
 
-    # We assume that the file is not empty!
     # In case the tool will reffer to line 0 (meaning entire file)
     file_line_start = max(1, file_line_start)
     file_line_end = max(1, file_line_end)
@@ -366,15 +365,18 @@ def generate_output(
                 except FileNotFoundError:
                     print(f"Error: The file '{prefix}/{file_path}' was not found.")
 
-            modified_content = FILES_WITH_ISSUES[file_path][
-                file_line_start - 1 : file_line_end - 1
+            modified_content = FILES_WITH_ISSUES.get(file_path, [])[
+                file_line_start - 1 : file_line_end
             ]
 
             debug_print(
                 f"generate_output for following file: \nfile_path={file_path} \nmodified_content={modified_content}\n"
             )
 
-            modified_content[0] = modified_content[0][:-1] + " <---- HERE\n"
+            if modified_content:
+                modified_content[0] = (
+                    modified_content[0].rstrip("\r\n") + " <---- HERE\n"
+                )
             file_content = "".join(modified_content)
 
             file_url = f"https://github.com/{REPO_NAME}/blob/{SHA}/{file_path}#L{file_line_start}"
