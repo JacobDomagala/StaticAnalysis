@@ -146,8 +146,10 @@ def analyze_cpp(workspace, files, temporary):
     build = workspace / "build"
     cpp_output = temporary / "cppcheck.txt"
     tidy_output = temporary / "clang-tidy.txt"
+    cpp_status = 0
     cpp_output.touch()
     tidy_output.touch()
+    tidy_status = 0
     if files:
         database, project = compilation_database(workspace, temporary, files)
         if project:
@@ -157,7 +159,7 @@ def analyze_cpp(workspace, files, temporary):
             ]
         else:
             inputs = ["-j", str(os.cpu_count() or 1), *files]
-        subprocess.run(
+        cpp_status = subprocess.run(
             [
                 "cppcheck",
                 *arguments("CPPCHECK_ARGS"),
@@ -166,14 +168,18 @@ def analyze_cpp(workspace, files, temporary):
             ],
             cwd=build,
             check=False,
-        )
+        ).returncode
+        if cpp_status:
+            print(f"cppcheck exited with status {cpp_status}", file=sys.stderr)
+            print(cpp_output.read_text(errors="replace"), file=sys.stderr)
+
         runner = (
             os.getenv("RUN_CLANG_TIDY_BIN")
             or shutil.which("run-clang-tidy")
             or f"run-clang-tidy-{os.getenv('CLANG_VERSION', '23')}"
         )
         with tidy_output.open("wb") as log:
-            subprocess.run(
+            result = subprocess.run(
                 [
                     runner,
                     *arguments("CLANG_TIDY_ARGS"),
@@ -185,12 +191,21 @@ def analyze_cpp(workspace, files, temporary):
                 cwd=build,
                 check=False,
             )
+        tidy_status = result.returncode
+        if tidy_status:
+            print(f"run-clang-tidy exited with status {tidy_status}", file=sys.stderr)
+            with tidy_output.open("rb") as log:
+                shutil.copyfileobj(log, sys.stderr.buffer)
 
     return [
         "-cc",
         cpp_output,
         "-ct",
         tidy_output,
+        "--cppcheck-status",
+        str(cpp_status),
+        "--clang-status",
+        str(tidy_status),
     ]
 
 

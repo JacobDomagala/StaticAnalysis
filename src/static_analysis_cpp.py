@@ -122,13 +122,16 @@ def read_files_and_parse_results():
         "-ct", "--clangtidy", help="Output file name for clang-tidy", required=True
     )
 
-    if parser.parse_args().fork_repository == "true":
+    parser.add_argument("--cppcheck-status", type=int, default=0)
+    parser.add_argument("--clang-status", type=int, default=0)
+    args = parser.parse_args()
+    if args.fork_repository == "true":
         # Make sure to use Head repository
         utils.REPO_NAME = os.getenv("INPUT_PR_REPO")
 
-    cppcheck_file_name = parser.parse_args().cppcheck
-    clangtidy_file_name = parser.parse_args().clangtidy
-    output_to_console = parser.parse_args().output_to_console == "true"
+    cppcheck_file_name = args.cppcheck
+    clangtidy_file_name = args.clangtidy
+    output_to_console = args.output_to_console == "true"
 
     cppcheck_content = ""
     with open(cppcheck_file_name, "r", encoding="utf-8") as file:
@@ -138,8 +141,8 @@ def read_files_and_parse_results():
     with open(clangtidy_file_name, "r", encoding="utf-8") as file:
         clang_tidy_content = file.readlines()
 
-    common_ancestor = parser.parse_args().common
-    feature_branch = parser.parse_args().head
+    common_ancestor = args.common
+    feature_branch = args.head
 
     line_prefix = f"{utils.WORK_DIR}"
 
@@ -159,6 +162,15 @@ def read_files_and_parse_results():
     clang_tidy_comment, clang_tidy_issues_found = create_comment_for_output(
         clang_tidy_content, line_prefix, files_changed_in_pr, output_to_console
     )
+
+    if args.cppcheck_status and not cppcheck_issues_found:
+        raise SystemExit(
+            f"Cppcheck exited with status {args.cppcheck_status}. See the tool output above."
+        )
+    if args.clang_status and not clang_tidy_issues_found:
+        raise SystemExit(
+            f"Clang-Tidy exited with status {args.clang_status}. See the tool output above."
+        )
 
     if output_to_console and (cppcheck_issues_found or clang_tidy_issues_found):
         print("##[error] Issues found!\n")

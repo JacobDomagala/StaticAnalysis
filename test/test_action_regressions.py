@@ -144,3 +144,31 @@ def test_non_cmake_keeps_literal_filenames_and_ignores_stale_database(
         ["clang", "-c", files[1]],
     ]
     assert (build / "compile_commands.json").read_text(encoding="utf-8") == "stale"
+
+
+def test_tool_failure_cannot_generate_a_clean_report(tmp_path, monkeypatch):
+    empty = tmp_path / "diagnostics.txt"
+    empty.touch()
+    monkeypatch.setenv("INPUT_REPORT_PR_CHANGES_ONLY", "false")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "src.static_analysis_cpp",
+            "-cc",
+            empty,
+            "-ct",
+            empty,
+            "-o",
+            "true",
+            "-fk",
+            "false",
+            "--clang-status",
+            "2",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Clang-Tidy exited with status 2" in result.stderr
