@@ -1,3 +1,4 @@
+import ast
 import os
 import re
 import subprocess
@@ -64,7 +65,9 @@ def parse_diff_output(changed_files):
     """
 
     # Regex to capture filename and the line numbers of the changes
-    file_pattern = re.compile(r"^\+\+\+ b/(.*?)$", re.MULTILINE)
+    file_pattern = re.compile(
+        r'^\+\+\+ (b/[^\n]*?|"b/(?:\\.|[^"\\])*")\t?$', re.MULTILINE
+    )
     line_pattern = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
     if LANG == "c++":
@@ -76,7 +79,11 @@ def parse_diff_output(changed_files):
 
     files = {}
     for match in file_pattern.finditer(changed_files):
-        file_name = match.group(1)
+        name = match.group(1)
+        if name.startswith('"'):
+            # With core.quotePath enabled Git uses C escapes for non-ASCII bytes.
+            name = os.fsdecode(ast.literal_eval("b" + name))
+        file_name = name[2:]
 
         # Filtering for language specific files and excluding certain directories
         if file_name.endswith(supported_extensions):
@@ -116,8 +123,19 @@ def parse_diff_output(changed_files):
 
 def get_changed_files(common_ancestor, feature_branch):
     """Get a dictionary of files and their changed lines between the common ancestor and feature_branch."""
-    cmd = ["git", "diff", "-U0", "--ignore-all-space", common_ancestor, feature_branch]
-    result = subprocess.check_output(cmd).decode("utf-8")
+    cmd = [
+        "git",
+        "-c",
+        f"safe.directory={WORK_DIR}",
+        "-c",
+        "core.quotePath=true",
+        "diff",
+        "-U0",
+        "--ignore-all-space",
+        common_ancestor,
+        feature_branch,
+    ]
+    result = subprocess.check_output(cmd, cwd=WORK_DIR).decode("utf-8")
 
     return parse_diff_output(result)
 
