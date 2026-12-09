@@ -6,7 +6,8 @@ WORKDIR /src
 COPY src/*.py ./
 
 COPY *.sh ./
-RUN chmod +x *.sh
+RUN chmod +x *.sh \
+    && printf '%s\n' "Checks: 'clang-analyzer-*'" > /.clang-tidy
 
 
 ENTRYPOINT ["/src/entrypoint.sh"]

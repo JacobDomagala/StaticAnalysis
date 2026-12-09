@@ -13,6 +13,8 @@ on:
   pull_request:
     paths:
       - Dockerfile
+      - entrypoint.sh
+      - src/**
       - docker/static_analysis.dockerfile
       - .github/scripts/verify_console_output.py
       - .github/testrepo_console_fixtures/**
@@ -112,7 +114,6 @@ jobs:
           EOF
 
           common_docker_args=(
-            --volume "$test_repo:/github/workspace"
             --env GITHUB_WORKSPACE=/github/workspace
             --env GITHUB_EVENT_NAME=push
             --env GITHUB_SHA="$test_sha"
@@ -138,10 +139,14 @@ jobs:
             local label="$1"
             shift
 
+            local workspace
+            workspace=$(mktemp -d)
+            cp -a "$test_repo/." "$workspace/"
             local log_file="$RUNNER_TEMP/static-analysis-${label}.log"
             echo "::group::${label}"
             set +e
             docker run --rm \
+              --volume "$workspace:/github/workspace" \
               --workdir /github/workspace \
               "${common_docker_args[@]}" \
               --env INPUT_COMMENT_TITLE="$label" \
@@ -161,11 +166,14 @@ jobs:
               exit 1
             fi
 
-            if [ "$status" -ge 128 ]; then
+            if [ "$status" -ne 1 ]; then
               echo "${label} exited with unexpected status ${status}"
-              exit "$status"
+              exit 1
             fi
 
+            if [[ "$label" == "SA CMake output" ]]; then
+              test -s "$workspace/build/compile_commands.json"
+            fi
             echo "${label} completed entrypoint smoke test with expected findings (exit ${status})."
           }
 
@@ -187,7 +195,6 @@ jobs:
             --env INPUT_CLANG_TIDY_ARGS=-extra-arg=-std=c++20 \
             --env INPUT_CPPCHECK_ARGS="$cppcheck_args"
 
-          test -f "$test_repo/build/compile_commands.json"
           verify_console_output "$RUNNER_TEMP/static-analysis-SA CMake output.log" \
             "$fixtures_dir/test-static-analysis__sa-cmake-output.txt"
 

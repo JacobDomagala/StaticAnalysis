@@ -124,3 +124,23 @@ def test_privileged_fork_rejected_before_init(tmp_path, event):
     ) in result.stderr
     assert not (tmp_path / "initialized").exists()
     assert not (tmp_path / "build").exists()
+
+
+def test_non_cmake_keeps_literal_filenames_and_ignores_stale_database(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "source tree"
+    build = workspace / "build"
+    build.mkdir(parents=True)
+    (build / "compile_commands.json").write_text("stale", encoding="utf-8")
+    files = [str(workspace / "test [1] (copy).cpp"), str(workspace / "plain.c")]
+    monkeypatch.setenv("INPUT_USE_CMAKE", "false")
+    monkeypatch.delenv("INPUT_COMPILE_COMMANDS", raising=False)
+    database, project = run_analysis.compilation_database(workspace, tmp_path, files)
+    entries = json.loads(database.read_text(encoding="utf-8"))
+    assert not project
+    assert [entry["arguments"] for entry in entries] == [
+        ["clang++", "-c", files[0]],
+        ["clang", "-c", files[1]],
+    ]
+    assert (build / "compile_commands.json").read_text(encoding="utf-8") == "stale"

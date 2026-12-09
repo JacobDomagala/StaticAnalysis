@@ -105,27 +105,41 @@ def compilation_database(workspace, temporary, files):
         )
         database = build / "compile_commands.json"
     else:
-        return None, False
+        database = None
 
     filtered = temporary / "compile_commands.json"
-    selected = set(files)
-    entries = json.loads(database.read_text(encoding="utf-8"))
-    if not isinstance(entries, list) or not entries:
-        raise SystemExit(f"Empty or invalid compilation database: {database}")
-    entries = [
-        entry
-        for entry in entries
-        if str((Path(entry["directory"]) / entry["file"]).resolve()) in selected
-    ]
-    if entries:
-        filtered.write_text(json.dumps(entries), encoding="utf-8")
-        return filtered, True
-    if any(Path(name).suffix in {".c", ".cc", ".cpp", ".cxx"} for name in files):
-        raise SystemExit(
-            f"No selected source file matches an entry in {database}. Check its paths."
-        )
+    if database is not None:
+        selected = set(files)
+        entries = json.loads(database.read_text(encoding="utf-8"))
+        if not isinstance(entries, list) or not entries:
+            raise SystemExit(f"Empty or invalid compilation database: {database}")
+        entries = [
+            entry
+            for entry in entries
+            if str((Path(entry["directory"]) / entry["file"]).resolve()) in selected
+        ]
+        if entries:
+            filtered.write_text(json.dumps(entries), encoding="utf-8")
+            return filtered, True
+        if any(Path(name).suffix in {".c", ".cc", ".cpp", ".cxx"} for name in files):
+            raise SystemExit(
+                f"No selected source file matches an entry in {database}. Check its paths."
+            )
 
-    return None, False
+    # Header-only selections and projects without a build system have no matching entry.
+    # Keep this fallback private to the run so it cannot affect another analysis.
+    entries = []
+    for name in files:
+        compiler = "clang" if name.endswith(".c") else "clang++"
+        entries.append(
+            {
+                "directory": str(workspace),
+                "file": name,
+                "arguments": [compiler, "-c", name],
+            }
+        )
+    filtered.write_text(json.dumps(entries), encoding="utf-8")
+    return filtered, False
 
 
 def analyze_cpp(workspace, files, temporary):
@@ -163,7 +177,8 @@ def analyze_cpp(workspace, files, temporary):
                 [
                     runner,
                     *arguments("CLANG_TIDY_ARGS"),
-                    *(["-p", database.parent] if database else files),
+                    "-p",
+                    database.parent,
                 ],
                 stdout=log,
                 stderr=subprocess.STDOUT,

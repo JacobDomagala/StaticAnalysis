@@ -66,7 +66,7 @@ By default, **cppcheck** runs with the following flags:
 ```--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive```
 You can use the `cppcheck_args` input to set your own flags.
 
-**Clang-Tidy** looks for a `.clang-tidy` file in your repository, but you can also specify checks using the `clang_tidy_args` input.
+**Clang-Tidy** uses the nearest `.clang-tidy` file. The action image provides `clang-analyzer-*` as a fallback for projects without a configuration file. Use `clang_tidy_args` to pass additional options.
 
 ---
 
