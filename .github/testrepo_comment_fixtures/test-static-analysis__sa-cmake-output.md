@@ -88,7 +88,7 @@ https://github.com/JacobDomagala/TestRepo/blob/<SHA>/source.cpp#L5-L10
 
 https://github.com/JacobDomagala/TestRepo/blob/<SHA>/source.cpp#L5-L10
 ```diff
-!Line: 5 - error: class 'Example' defines a non-default destructor but does not define a copy constructor, a copy assignment operator, a move constructor or a move assignment operator [cppcoreguidelines-special-member-functions,hicpp-special-member-functions,-warnings-as-errors]
+!Line: 5 - error: class 'Example' defines a non-default destructor but does not define a copy constructor, a copy assignment operator, a move constructor or a move assignment operator [cppcoreguidelines-special-member-functions,-warnings-as-errors]
 
 ```
  <br>

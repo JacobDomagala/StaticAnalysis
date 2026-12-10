@@ -599,6 +599,11 @@ def fixture_path(fixtures_dir: str, scenario_key: str, title: str) -> Path:
 
 def normalize_comment_body(body: str) -> str:
     normalized = body.replace("\r\n", "\n").replace("\r", "\n")
+    # The published image also reports the older hicpp alias for this same check.
+    normalized = normalized.replace(
+        "[cppcoreguidelines-special-member-functions,hicpp-special-member-functions,",
+        "[cppcoreguidelines-special-member-functions,",
+    )
     normalized = re.sub(
         r"(https://github\.com/[^/]+/[^/]+/blob/)[0-9a-f]{40}(/)",
         r"\1<SHA>\2",
