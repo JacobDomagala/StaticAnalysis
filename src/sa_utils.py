@@ -6,6 +6,7 @@ import subprocess
 import argparse
 
 from urllib.parse import quote
+from typing import Dict, List
 
 from github import Github
 
@@ -20,7 +21,7 @@ COMMENT_TITLE = os.getenv("INPUT_COMMENT_TITLE", "Static Analysis")
 ONLY_PR_CHANGES = os.getenv("INPUT_REPORT_PR_CHANGES_ONLY", "False").lower()
 VERBOSE = os.getenv("INPUT_VERBOSE", "False").lower() == "true"
 LANG = os.getenv("INPUT_LANGUAGE", "c++").lower()
-FILES_WITH_ISSUES: dict[str, list[str]] = {}
+FILES_WITH_ISSUES: Dict[str, List[str]] = {}
 
 # Max characters per comment - 65536
 # Make some room for HTML tags and error message
