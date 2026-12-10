@@ -56,7 +56,8 @@ jobs:
           git add -- "$workflows"/sa-fixture-*.yml
           git commit --allow-empty -m "Test StaticAnalysis $SA_REVISION"
           git push origin HEAD:main
-          echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          main_sha=$(git rev-parse HEAD)
+          echo "main_sha=$main_sha" >> "$GITHUB_OUTPUT"
 
           # Each synchronized PR inherits the test workflows from its base branch.
           git switch test-static-analysis
@@ -66,6 +67,14 @@ jobs:
 
           git clone --branch test-branch-fork "https://x-access-token:${TEST_TOKEN}@github.com/JacobDTest/TestRepo.git" "$RUNNER_TEMP/TestRepo-fork"
           cd "$RUNNER_TEMP/TestRepo-fork"
+          # A pull_request workflow requires a mergeable PR. The fork contains
+          # deliberately divergent source fixtures, so preserve its tree and
+          # take only the four integration workflows from this run's base.
+          git fetch "$RUNNER_TEMP/TestRepo" "$main_sha"
+          git merge --no-ff --no-commit -s ours FETCH_HEAD
+          git restore --source="$main_sha" --staged --worktree -- \
+            "$workflows/sa-fixture-cpp.yml" "$workflows/sa-fixture-python.yml" \
+            "$workflows/sa-fixture-run.yml" "$workflows/sa-fixture-publish.yml"
           git commit --allow-empty -m "Test StaticAnalysis $SA_REVISION"
           git push origin HEAD:test-branch-fork
           echo "fork_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
