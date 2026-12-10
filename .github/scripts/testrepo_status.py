@@ -15,8 +15,8 @@ from urllib.request import Request, urlopen
 
 API_ROOT = "https://api.github.com"
 TEST_REPO = "JacobDomagala/TestRepo"
-CPP_WORKFLOW_FILE = "test.yml"
-PYTHON_WORKFLOW_FILE = "test_python.yml"
+CPP_WORKFLOW_FILE = "sa-fixture-cpp.yml"
+PYTHON_WORKFLOW_FILE = "sa-fixture-python.yml"
 COMMENT_MARKER = "<!-- testrepo-integration-status -->"
 CPP_COMMENT_TITLES = (
     "SA CMake output",
@@ -159,7 +159,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.main_sha,
             "comment_titles": [],
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
                 "?query=event%3Apush+branch%3Amain"
             ),
         },
@@ -174,7 +174,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.test_static_sha,
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
                 "?query=event%3Apull_request"
             ),
         },
@@ -189,7 +189,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.fork_sha,
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
                 "?query=event%3Apull_request"
             ),
         },
@@ -204,7 +204,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.main_sha,
             "comment_titles": [],
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test_python.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
                 "?query=event%3Apush+branch%3Amain"
             ),
         },
@@ -219,7 +219,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.test_static_sha,
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test_python.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
                 "?query=event%3Apull_request"
             ),
         },
@@ -234,7 +234,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_sha": args.fork_sha,
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
-                "https://github.com/JacobDomagala/TestRepo/actions/workflows/test_python.yml"
+                "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
                 "?query=event%3Apull_request"
             ),
         },

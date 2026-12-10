@@ -1,0 +1,55 @@
+name: Run the StaticAnalysis fixture
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        type: string
+        required: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Run Pylint
+        if: inputs.language == 'python'
+        uses: JacobDomagala/StaticAnalysis@__REVISION__
+        with:
+          language: Python
+          comment_title: Python
+          python_dirs: .
+
+      - name: Prepare the user compilation database for source.cpp
+        if: inputs.language == 'cpp'
+        run: |
+          mkdir -p build/custom
+          cat > build/custom/compile_commands.json <<'JSON'
+          [{"directory":"/src/build","file":"/src/source.cpp","command":"clang++ -I/src/lib -std=c++20 -c /src/source.cpp"}]
+          JSON
+
+      - name: Analyze the CMake project
+        if: inputs.language == 'cpp'
+        uses: JacobDomagala/StaticAnalysis@__REVISION__
+        with:
+          comment_title: SA CMake output
+          exclude_dir: lib
+          cmake_args: -DCMAKE_BUILD_TYPE=Debug
+          clang_tidy_args: -extra-arg=-std=c++20
+          cppcheck_args: --enable=all --suppress=missingIncludeSystem --suppress=functionStatic --suppress=unusedFunction --inline-suppr --inconclusive
+
+      - name: Analyze the user compilation database
+        if: "!cancelled() && inputs.language == 'cpp'"
+        uses: JacobDomagala/StaticAnalysis@__REVISION__
+        with:
+          comment_title: SA non-CMake output
+          exclude_dir: lib
+          use_cmake: false
+          compile_commands: build/custom/compile_commands.json
+          compile_commands_replace_prefix: true
+          clang_tidy_args: -extra-arg=-std=c++20
+          cppcheck_args: --enable=all --suppress=missingIncludeSystem --suppress=functionStatic --suppress=unusedFunction --inline-suppr --inconclusive
