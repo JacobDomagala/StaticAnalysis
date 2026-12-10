@@ -53,7 +53,7 @@ RUN apt-get update \
         gnupg \
         wget \
     && wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /llvm.gpg \
-    && printf "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble main\n" > /llvm.list \
+    && printf 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-%s main\n' "${CLANG_VERSION}" > /llvm.list \
     && rm -rf /var/lib/apt/lists/*
 
 
