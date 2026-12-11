@@ -12,7 +12,7 @@ def parse_pylint_json(
         data = file.read()
 
     files_changed_in_pr = {}
-    if not output_to_console and (utils.ONLY_PR_CHANGES == "true"):
+    if utils.ONLY_PR_CHANGES == "true":
         files_changed_in_pr = utils.get_changed_files(common_ancestor, feature_branch)
 
     pylint_comment_out, pylint_issues_found_out = create_comment_for_output(
@@ -85,6 +85,11 @@ def create_comment_for_output(tool_output, files_changed_in_pr, output_to_consol
 
         file_line_end = utils.get_file_line_end(file_path, file_line_start)
 
+        if not utils.is_part_of_pr_changes(
+            file_path, file_line_start, files_changed_in_pr
+        ):
+            continue
+
         # In case where we only output to console, skip the next part
         if output_to_console:
             per_issue_string = append_issue(
@@ -95,33 +100,32 @@ def create_comment_for_output(tool_output, files_changed_in_pr, output_to_consol
             )
             continue
 
-        if utils.is_part_of_pr_changes(file_path, file_line_start, files_changed_in_pr):
-            per_issue_string, description = utils.generate_description(
-                False,
-                False,
-                file_line_start,
-                issue_description,
-                per_issue_string,
+        per_issue_string, description = utils.generate_description(
+            False,
+            False,
+            file_line_start,
+            issue_description,
+            per_issue_string,
+        )
+
+        new_line = utils.generate_output(
+            False,
+            (utils.WORK_DIR, file_path),
+            file_line_start,
+            file_line_end,
+            description,
+        )
+
+        if utils.check_for_char_limit(new_line):
+            per_issue_string = append_issue(
+                False, per_issue_string, new_line, list_of_issues
             )
+            utils.CURRENT_COMMENT_LENGTH += len(new_line)
 
-            new_line = utils.generate_output(
-                False,
-                (utils.WORK_DIR, file_path),
-                file_line_start,
-                file_line_end,
-                description,
-            )
+        else:
+            utils.CURRENT_COMMENT_LENGTH = utils.COMMENT_MAX_SIZE
 
-            if utils.check_for_char_limit(new_line):
-                per_issue_string = append_issue(
-                    False, per_issue_string, new_line, list_of_issues
-                )
-                utils.CURRENT_COMMENT_LENGTH += len(new_line)
-
-            else:
-                utils.CURRENT_COMMENT_LENGTH = utils.COMMENT_MAX_SIZE
-
-                return "\n".join(list_of_issues), len(list_of_issues)
+            return "\n".join(list_of_issues), len(list_of_issues)
 
     # Append any unprocessed issues
     if len(per_issue_string) > 0 and (per_issue_string not in list_of_issues):
