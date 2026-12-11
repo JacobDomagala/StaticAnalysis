@@ -7,8 +7,8 @@ on:
   pull_request:
 
 concurrency:
-  group: test-action-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  group: test-action-shared-testrepo
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -32,47 +32,51 @@ jobs:
         shell: bash
         env:
           TEST_TOKEN: ${{ secrets.TOKEN }}
+          FIXTURE_EMAIL: ${{ secrets.USER_EMAIL }}
+          FIXTURE_AUTHOR: ${{ secrets.USER_NAME }}
+          SA_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
 
-          git config --global user.email ${{ secrets.USER_EMAIL }}
-          git config --global user.name ${{ secrets.USER_NAME }}
-
-          if [ ${GITHUB_EVENT_NAME} = 'push' ]
-          then
-            BRANCH_NAME=${GITHUB_REF_NAME}
-          else
-            BRANCH_NAME=${GITHUB_HEAD_REF}
-          fi
-
-          echo "sa_ref=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+          git config --global user.email "$FIXTURE_EMAIL"
+          git config --global user.name "$FIXTURE_AUTHOR"
+          [[ "$SA_REVISION" =~ ^[0-9a-f]{40}$ ]]
           echo "triggered_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
 
-          git clone "https://${{secrets.TOKEN}}@github.com/JacobDomagala/TestRepo.git"
-          cd TestRepo
-          python ./switch_sa_branch.py -br=$BRANCH_NAME
-          sed -i "s|^      uses: JacobDomagala/StaticAnalysis@.*$|      uses: JacobDomagala/StaticAnalysis@${BRANCH_NAME}|" .github/workflows/test_python.yml
-          if git diff --quiet && git diff --staged --quiet
-          then
-            git commit --allow-empty -m "Trigger StaticAnalysis test ($BRANCH_NAME)"
-          else
-            git commit -am"Update branch name: ($BRANCH_NAME)"
-          fi
-          git push
-          echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          templates="$GITHUB_WORKSPACE/.github/testrepo_workflows"
+          git clone "https://x-access-token:${TEST_TOKEN}@github.com/JacobDomagala/TestRepo.git" "$RUNNER_TEMP/TestRepo"
+          cd "$RUNNER_TEMP/TestRepo"
+          workflows=.github/workflows
+          for language in cpp python; do
+            sed "s/__LANGUAGE__/$language/g" "$templates/analysis.yml.in" > "$workflows/sa-fixture-$language.yml"
+          done
+          for file in sa-fixture-run.yml sa-fixture-publish.yml; do
+            sed "s/__REVISION__/$SA_REVISION/g" "$templates/$file" > "$workflows/$file"
+          done
+          git add -- "$workflows"/sa-fixture-*.yml
+          git commit --allow-empty -m "Test StaticAnalysis $SA_REVISION"
+          git push origin HEAD:main
+          main_sha=$(git rev-parse HEAD)
+          echo "main_sha=$main_sha" >> "$GITHUB_OUTPUT"
 
-          # test PR (CMake)
-          git checkout test-static-analysis
-          git commit -as --amend --no-edit
-          git push -f
+          # Each synchronized PR inherits the test workflows from its base branch.
+          git switch test-static-analysis
+          git commit --allow-empty -m "Test StaticAnalysis $SA_REVISION"
+          git push origin HEAD:test-static-analysis
           echo "test_static_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-          # test pull_request_target
-          git clone "https://${{secrets.TOKEN}}@github.com/JacobDTest/TestRepo.git"
-          cd TestRepo
-          git checkout test-branch-fork
-          git commit -as --amend --no-edit
-          git push -f
+          git clone --branch test-branch-fork "https://x-access-token:${TEST_TOKEN}@github.com/JacobDTest/TestRepo.git" "$RUNNER_TEMP/TestRepo-fork"
+          cd "$RUNNER_TEMP/TestRepo-fork"
+          # A pull_request workflow requires a mergeable PR. The fork contains
+          # deliberately divergent source fixtures, so preserve its tree and
+          # take only the four integration workflows from this run's base.
+          git fetch "$RUNNER_TEMP/TestRepo" "$main_sha"
+          git merge --no-ff --no-commit -s ours FETCH_HEAD
+          git restore --source="$main_sha" --staged --worktree -- \
+            "$workflows/sa-fixture-cpp.yml" "$workflows/sa-fixture-python.yml" \
+            "$workflows/sa-fixture-run.yml" "$workflows/sa-fixture-publish.yml"
+          git commit --allow-empty -m "Test StaticAnalysis $SA_REVISION"
+          git push origin HEAD:test-branch-fork
           echo "fork_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Locate downstream workflows

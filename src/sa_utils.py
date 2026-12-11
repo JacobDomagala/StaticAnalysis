@@ -1,7 +1,12 @@
+import ast
 import os
+import shlex
 import re
 import subprocess
 import argparse
+
+from urllib.parse import quote
+from typing import Dict, List
 
 from github import Github
 
@@ -16,7 +21,7 @@ COMMENT_TITLE = os.getenv("INPUT_COMMENT_TITLE", "Static Analysis")
 ONLY_PR_CHANGES = os.getenv("INPUT_REPORT_PR_CHANGES_ONLY", "False").lower()
 VERBOSE = os.getenv("INPUT_VERBOSE", "False").lower() == "true"
 LANG = os.getenv("INPUT_LANGUAGE", "c++").lower()
-FILES_WITH_ISSUES = {}
+FILES_WITH_ISSUES: Dict[str, List[str]] = {}
 
 # Max characters per comment - 65536
 # Make some room for HTML tags and error message
@@ -64,7 +69,9 @@ def parse_diff_output(changed_files):
     """
 
     # Regex to capture filename and the line numbers of the changes
-    file_pattern = re.compile(r"^\+\+\+ b/(.*?)$", re.MULTILINE)
+    file_pattern = re.compile(
+        r'^\+\+\+ (b/[^\n]*?|"b/(?:\\.|[^"\\])*")\t?$', re.MULTILINE
+    )
     line_pattern = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
     if LANG == "c++":
@@ -76,7 +83,11 @@ def parse_diff_output(changed_files):
 
     files = {}
     for match in file_pattern.finditer(changed_files):
-        file_name = match.group(1)
+        name = match.group(1)
+        if name.startswith('"'):
+            # With core.quotePath enabled Git uses C escapes for non-ASCII bytes.
+            name = os.fsdecode(ast.literal_eval("b" + name))
+        file_name = name[2:]
 
         # Filtering for language specific files and excluding certain directories
         if file_name.endswith(supported_extensions):
@@ -116,8 +127,19 @@ def parse_diff_output(changed_files):
 
 def get_changed_files(common_ancestor, feature_branch):
     """Get a dictionary of files and their changed lines between the common ancestor and feature_branch."""
-    cmd = ["git", "diff", "-U0", "--ignore-all-space", common_ancestor, feature_branch]
-    result = subprocess.check_output(cmd).decode("utf-8")
+    cmd = [
+        "git",
+        "-c",
+        f"safe.directory={WORK_DIR}",
+        "-c",
+        "core.quotePath=true",
+        "diff",
+        "-U0",
+        "--ignore-all-space",
+        common_ancestor,
+        feature_branch,
+    ]
+    result = subprocess.check_output(cmd, cwd=WORK_DIR).decode("utf-8")
 
     return parse_diff_output(result)
 
@@ -229,8 +251,10 @@ def is_excluded_dir(line):
     if not exclude_dir:
         return False
 
-    excluded_dirs = [_normalize_excluded_dir(path) for path in exclude_dir.split()]
-    result = any(line.startswith(excluded_dir) for excluded_dir in excluded_dirs)
+    excluded_dirs = [_normalize_excluded_dir(path) for path in shlex.split(exclude_dir)]
+    result = any(
+        line.startswith(excluded_dir + os.sep) for excluded_dir in excluded_dirs
+    )
 
     debug_print(f"{line} and {excluded_dirs} with result {result}")
 
@@ -302,6 +326,12 @@ def create_or_edit_comment(comment_body):
     - None.
     """
 
+    if os.getenv("SA_FORK_HEAD_SHA"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(comment_body + "\n")
+        print(comment_body)
+        return
+
     github = Github(GITHUB_TOKEN)
     repo = github.get_repo(TARGET_REPO_NAME)
     pull_request = repo.get_pull(int(PR_NUM))
@@ -350,14 +380,13 @@ def generate_output(
       FILES_WITH_ISSUES, and SHA which should be set before calling this function.
     """
 
-    # We assume that the file is not empty!
     # In case the tool will reffer to line 0 (meaning entire file)
     file_line_start = max(1, file_line_start)
     file_line_end = max(1, file_line_end)
 
     if not is_note:
         prefix, file_path = prefix_and_file_path
-        if TARGET_REPO_NAME != REPO_NAME:
+        if TARGET_REPO_NAME != REPO_NAME or os.getenv("SA_FORK_HEAD_SHA"):
             if file_path not in FILES_WITH_ISSUES:
                 try:
                     with open(f"{prefix}/{file_path}", encoding="utf-8") as file:
@@ -366,18 +395,21 @@ def generate_output(
                 except FileNotFoundError:
                     print(f"Error: The file '{prefix}/{file_path}' was not found.")
 
-            modified_content = FILES_WITH_ISSUES[file_path][
-                file_line_start - 1 : file_line_end - 1
+            modified_content = FILES_WITH_ISSUES.get(file_path, [])[
+                file_line_start - 1 : file_line_end
             ]
 
             debug_print(
                 f"generate_output for following file: \nfile_path={file_path} \nmodified_content={modified_content}\n"
             )
 
-            modified_content[0] = modified_content[0][:-1] + " <---- HERE\n"
+            if modified_content:
+                modified_content[0] = (
+                    modified_content[0].rstrip("\r\n") + " <---- HERE\n"
+                )
             file_content = "".join(modified_content)
 
-            file_url = f"https://github.com/{REPO_NAME}/blob/{SHA}/{file_path}#L{file_line_start}"
+            file_url = f"https://github.com/{REPO_NAME}/blob/{SHA}/{quote(file_path)}#L{file_line_start}"
             new_line = (
                 "\n\n------"
                 f"\n\n <b><i>Issue found in file</b></i> [{REPO_NAME}/{file_path}]({file_url})\n"
@@ -389,7 +421,7 @@ def generate_output(
 
         else:
             new_line = (
-                f"\n\nhttps://github.com/{REPO_NAME}/blob/{SHA}/{file_path}"
+                f"\n\nhttps://github.com/{REPO_NAME}/blob/{SHA}/{quote(file_path)}"
                 f"#L{file_line_start}-L{file_line_end} {description} <br>\n"
             )
     else:
@@ -417,22 +449,14 @@ def extract_info(line, prefix):
         - file_line_end (int): The ending line number of the issue.
     """
 
-    # Clean up line
-    line = line.replace(prefix, "").lstrip("/")
-
-    # Get the line starting position /path/to/file:line and trim it
-    file_path_end_idx = line.index(":")
-    file_path = line[:file_path_end_idx]
-
-    # Extract the lines information
-    line = line[file_path_end_idx + 1 :]
-
-    # Get line (start, end)
-    file_line_start = int(line[: line.index(":")])
+    location = re.match(
+        r"(.+?):(\d+):(?:\d+:)? (.*)", line.removeprefix(prefix).lstrip("/"), re.DOTALL
+    )
+    if location is None:
+        return None
+    file_path, line_number, issue_description = location.groups()
+    file_line_start = int(line_number)
     file_line_end = get_file_line_end(file_path, file_line_start)
-
-    # Get content of the issue
-    issue_description = line[line.index(" ") + 1 :]
     is_note = issue_description.startswith("note:")
 
     return (file_path, is_note, file_line_start, file_line_end, issue_description)

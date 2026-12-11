@@ -1,0 +1,25 @@
+name: StaticAnalysis fixture __LANGUAGE__
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  read-only:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.id != github.event.repository.id
+    uses: ./.github/workflows/sa-fixture-run.yml
+    with:
+      language: __LANGUAGE__
+
+  same-repo-pr:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/sa-fixture-run.yml
+    with:
+      language: __LANGUAGE__

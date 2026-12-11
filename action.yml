@@ -4,7 +4,7 @@ description: "Static analysis with cppcheck & clang-tidy for C++, pylint for Pyt
 inputs:
   github_token:
     description: 'Github token used for Github API requests'
-    default: ${{ github.token }}
+    default: ${{ github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id) && github.token || '' }}
   pr_num:
     description: 'Pull request number for which the comment will be created'
     default: ${{ github.event.pull_request.number }}
@@ -12,10 +12,10 @@ inputs:
     description: 'Repository name'
     default: ${{ github.repository }}
   pr_repo:
-    description: 'Head repository (This is useful when using Action with [pull_request_target])'
+    description: 'Head repository of the pull request'
     default: ${{ github.event.pull_request.head.repo.full_name }}
   pr_head:
-    description: 'Head (branch) for PR (same as `pr_repo` input, useful with [pull_request_target]'
+    description: 'Head branch of the pull request'
     default: ${{ github.event.pull_request.head.ref }}
   comment_title:
     description: 'Title for comment with the raport. This should be an unique name'

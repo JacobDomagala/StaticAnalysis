@@ -1,0 +1,40 @@
+name: Publish fork analysis result
+
+on:
+  workflow_call:
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.action == 'completed' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.id != github.event.repository.id
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: publish-analysis-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            if (!run.head_repository || !run.head_branch) return
+            const repo = context.repo
+            const prs = await github.paginate(github.rest.pulls.list, {
+              ...repo, state: 'open', head: run.head_repository.owner.login + ':' + run.head_branch
+            })
+            const matches = prs.filter(pr => pr.base.repo.id === context.payload.repository.id &&
+              pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha)
+            if (matches.length !== 1) return
+            const issue_number = matches[0].number
+            const marker = `<!-- static-analysis-workflow-${run.workflow_id} -->`
+            const body = `${marker}\nStatic analysis **${run.conclusion}**. [View the report](${run.html_url}).`
+            const comments = await github.paginate(github.rest.issues.listComments, { ...repo, issue_number })
+            const prior = comments.find(c => c.user.login === 'github-actions[bot]' && c.body?.startsWith(marker))
+            if (prior) {
+              await github.rest.issues.updateComment({ ...repo, comment_id: prior.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...repo, issue_number, body })
+            }
