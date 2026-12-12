@@ -49,6 +49,8 @@ jobs:
           docker run --rm static-analysis-base:ci sh -ec '
             cppcheck --version
             clang-tidy --version
+            include-what-you-use --version
+            iwyu_tool.py --help
             pylint --version
             python3 -c "from importlib.metadata import version; print(version(\"PyGithub\"))"
           '

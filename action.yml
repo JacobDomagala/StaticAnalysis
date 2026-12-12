@@ -1,5 +1,5 @@
 name: "Static analysis for C++/Python project"
-description: "Static analysis with cppcheck & clang-tidy for C++, pylint for Python. Posts results to PRs or console."
+description: "Analyze C++ with cppcheck, clang-tidy and optional IWYU, or Python with pylint. Report to PRs or logs."
 
 inputs:
   github_token:
@@ -41,6 +41,11 @@ inputs:
     default: --enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive
   clang_tidy_args:
     description: 'clang-tidy arguments that will be used (example: -checks="*,fuchsia-*,google-*,zircon-*"'
+  use_iwyu:
+    description: 'Run include-what-you-use alongside cppcheck and clang-tidy'
+    default: false
+  iwyu_args:
+    description: 'Extra arguments for include-what-you-use (example: -Xiwyu --no_fwd_decls)'
   report_pr_changes_only:
     description: 'Only post the issues found within the changes introduced in this Pull Request'
     default: false

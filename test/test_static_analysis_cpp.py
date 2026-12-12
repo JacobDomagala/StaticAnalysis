@@ -97,64 +97,29 @@ class TestStaticAnalysisCpp(unittest.TestCase):
         """
 
         comment_title = os.getenv("INPUT_COMMENT_TITLE")
-        comment_body = static_analysis_cpp.prepare_comment_body("", "", 0, 0)
+        for tool in ("cppcheck", "clang-tidy", "include-what-you-use"):
+            for count in (0, 1, 4):
+                with self.subTest(tool=tool, count=count):
+                    content = "dummy issues" if count else ""
+                    expected = utils.generate_comment(
+                        comment_title, content, count, tool
+                    )
+                    results = {tool: (content, count)}
+                    self.assertEqual(
+                        expected, static_analysis_cpp.prepare_comment_body(results)
+                    )
 
-        # Empty results
-        expected_comment_body = utils.generate_comment(comment_title, "", 0, "cppcheck")
-
-        self.assertEqual(expected_comment_body, comment_body)
-
-        # Multiple cppcheck issues
-        cppcheck_issues_found = 4
-        cppcheck_comment = "dummy issues"
-        expected_comment_body = utils.generate_comment(
-            comment_title, cppcheck_comment, cppcheck_issues_found, "cppcheck"
-        )
-
-        comment_body = static_analysis_cpp.prepare_comment_body(
-            cppcheck_comment, "", cppcheck_issues_found, 0
-        )
-
-        self.assertEqual(expected_comment_body, comment_body)
-
-        # Single cppcheck issue
-        cppcheck_issues_found = 1
-        cppcheck_comment = "dummy issue"
-        expected_comment_body = utils.generate_comment(
-            comment_title, cppcheck_comment, cppcheck_issues_found, "cppcheck"
-        )
-
-        comment_body = static_analysis_cpp.prepare_comment_body(
-            cppcheck_comment, "", cppcheck_issues_found, 0
-        )
-
-        self.assertEqual(expected_comment_body, comment_body)
-
-        # Multiple clang-tidy issues
-        clang_tidy_issues_found = 4
-        clang_tidy_comment = "dummy issues"
-        expected_comment_body = utils.generate_comment(
-            comment_title, clang_tidy_comment, clang_tidy_issues_found, "clang-tidy"
-        )
-
-        comment_body = static_analysis_cpp.prepare_comment_body(
-            "", clang_tidy_comment, 0, clang_tidy_issues_found
-        )
-
-        self.assertEqual(expected_comment_body, comment_body)
-
-        # Single clang-tidy issue
-        clang_tidy_issues_found = 1
-        clang_tidy_comment = "dummy issue"
-        expected_comment_body = utils.generate_comment(
-            comment_title, clang_tidy_comment, clang_tidy_issues_found, "clang-tidy"
-        )
-
-        comment_body = static_analysis_cpp.prepare_comment_body(
-            "", clang_tidy_comment, 0, clang_tidy_issues_found
-        )
-
-        self.assertEqual(expected_comment_body, comment_body)
+    def test_combined_cpp_report(self):
+        results = {
+            "cppcheck": ("style warning", 1),
+            "clang-tidy": ("analyzer warning", 1),
+            "include-what-you-use": ("unused include", 1),
+        }
+        report = static_analysis_cpp.prepare_comment_body(results)
+        self.assertEqual(report.count("<details>"), 3)
+        for tool, (message, _) in results.items():
+            self.assertIn(f"{tool} found 1 issue!", report)
+            self.assertIn(message, report)
 
     def test_get_files_to_check(self):
         """
