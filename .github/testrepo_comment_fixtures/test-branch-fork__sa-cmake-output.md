@@ -4,17 +4,37 @@
 
 ------
 
- <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/another.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/another.cpp#L1)
+ <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/source.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/source.cpp#L2)
 ```c++
-#include <stdio.h> <---- HERE
+    int anotherUnused; <---- HERE
+}
 
-int evaluate(int x) {
-    // Create a large number of branches.
+int main(int /*argc*/, char** argv){
+    int unused = 0;
+    return 0;
 
 ```
 
 ```diff
-!Line: 0 - information: Limiting analysis of branches. Use --check-level=exhaustive to analyze all branches. [normalCheckLevelMaxBranches]
+!Line: 2 - style: Unused variable: anotherUnused [unusedVariable]
+
+```
+ <br>
+
+
+
+------
+
+ <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/source.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/source.cpp#L6)
+```c++
+    int unused = 0; <---- HERE
+    return 0;
+}
+
+```
+
+```diff
+!Line: 6 - style: Variable 'unused' is assigned a value that is never used. [unreadVariable]
 
 ```
  <br>
@@ -30,6 +50,7 @@ int evaluate(int x) {
         // A static analyzer might flag this for potential misuse.
         if (index < 0 || index >= size_) {
             return -1;
+        }
 
 ```
 
@@ -50,6 +71,7 @@ int evaluate(int x) {
 
     // Destructor intentionally missing delete[] to trigger memory leak warning.
     ~DataProcessor() {
+        // Memory cleanup omitted intentionally.
 
 ```
 
@@ -70,6 +92,7 @@ int evaluate(int x) {
 
     // Destructor intentionally missing delete[] to trigger memory leak warning.
     ~DataProcessor() {
+        // Memory cleanup omitted intentionally.
 
 ```
 
@@ -90,6 +113,7 @@ int evaluate(int x) {
     }
 
     // Destructor intentionally missing delete[] to trigger memory leak warning.
+    ~DataProcessor() {
 
 ```
 
@@ -110,6 +134,7 @@ int evaluate(int x) {
 };
 
 int main() {
+    // Create a processor with a valid size.
 
 ```
 
@@ -131,6 +156,7 @@ int main() {
         std::cout << "Division result: " << a / b << std::endl;
     }
 
+
 ```
 
 ```diff
@@ -151,6 +177,7 @@ int main() {
         std::cerr << "Warning: Division by zero avoided" << std::endl;
     } else {
         std::cout << "Division result: " << a / b << std::endl;
+    }
 
 ```
 
@@ -171,6 +198,7 @@ int main() {
     // Intentional potential division by zero.
     int a = 10, b = 0;
     if (b == 0) {
+        std::cerr << "Warning: Division by zero avoided" << std::endl;
 
 ```
 
@@ -191,6 +219,7 @@ int main() {
 
     // Intentional potential division by zero.
     int a = 10, b = 0;
+    if (b == 0) {
 
 ```
 
@@ -204,35 +233,18 @@ int main() {
 
 ------
 
- <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/source.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/source.cpp#L2)
+ <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/another.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/another.cpp#L1)
 ```c++
-    int anotherUnused; <---- HERE
-}
+#include <stdio.h> <---- HERE
 
-int main(int /*argc*/, char** argv){
-    int unused = 0;
+int evaluate(int x) {
+    // Create a large number of branches.
+    if (x == 0) return 0;
 
 ```
 
 ```diff
-!Line: 2 - style: Unused variable: anotherUnused [unusedVariable]
-
-```
- <br>
-
-
-
-------
-
- <b><i>Issue found in file</b></i> [JacobDTest/TestRepo/source.cpp](https://github.com/JacobDTest/TestRepo/blob/<SHA>/source.cpp#L6)
-```c++
-    int unused = 0; <---- HERE
-    return 0;
-
-```
-
-```diff
-!Line: 6 - style: Variable 'unused' is assigned a value that is never used. [unreadVariable]
+!Line: 0 - information: Limiting analysis of branches. Use --check-level=exhaustive to analyze all branches. [normalCheckLevelMaxBranches]
 
 ```
  <br>

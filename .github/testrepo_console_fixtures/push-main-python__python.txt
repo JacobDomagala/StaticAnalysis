@@ -1,0 +1,7 @@
+##[error] Issues found!
+PyLint results:
+source.py:42: E0001: Parsing failed: 'Missing parentheses in call to 'print'. Did you mean print(...)? (source, line 42)' (syntax-error)
+switch_compile_branch.py:16: C0305: Trailing newlines (trailing-newlines)
+switch_compile_branch.py:1: C0114: Missing module docstring (missing-module-docstring)
+switch_sa_branch.py:16: C0305: Trailing newlines (trailing-newlines)
+switch_sa_branch.py:1: C0114: Missing module docstring (missing-module-docstring)

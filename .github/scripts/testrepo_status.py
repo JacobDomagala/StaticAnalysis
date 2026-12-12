@@ -3,7 +3,9 @@
 import argparse
 import difflib
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -12,6 +14,8 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+
+from verify_console_output import LOG_PREFIX_PATTERN, normalize_console_output
 
 API_ROOT = "https://api.github.com"
 TEST_REPO = "JacobDomagala/TestRepo"
@@ -48,14 +52,12 @@ def parse_args() -> argparse.Namespace:
     comment.add_argument("--run-label", required=True)
     comment.add_argument("--status-file", required=True)
 
-    verify_comments = subparsers.add_parser("verify-comments")
-    verify_comments.add_argument("--token", required=True)
-    verify_comments.add_argument("--status-file", required=True)
-    verify_comments.add_argument("--fixtures-dir", required=True)
-    verify_comments.add_argument("--diff-output", required=False)
-
-    assert_success = subparsers.add_parser("assert-success")
-    assert_success.add_argument("--status-file", required=True)
+    verify = subparsers.add_parser("verify-results")
+    verify.add_argument("--token", required=True)
+    verify.add_argument("--status-file", required=True)
+    verify.add_argument("--fixtures-dir", required=True)
+    verify.add_argument("--console-fixtures-dir", required=True)
+    verify.add_argument("--diff-output", required=True)
 
     return parser.parse_args()
 
@@ -146,7 +148,7 @@ def find_pr_for_head(token: str, head_owner: str, head_branch: str) -> dict[str,
     return payload[0] if payload else None
 
 
-def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
+def build_scenarios(main_sha=None, test_static_sha=None, fork_sha=None) -> list[dict[str, Any]]:
     return [
         {
             "key": "push-main",
@@ -156,7 +158,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
             "head_branch": "main",
-            "head_sha": args.main_sha,
+            "head_sha": main_sha,
             "comment_titles": [],
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
@@ -171,7 +173,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
             "head_branch": "test-static-analysis",
-            "head_sha": args.test_static_sha,
+            "head_sha": test_static_sha,
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
@@ -186,7 +188,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": "JacobDTest/TestRepo",
             "head_owner": "JacobDTest",
             "head_branch": "test-branch-fork",
-            "head_sha": args.fork_sha,
+            "head_sha": fork_sha,
             "comment_titles": list(CPP_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-cpp.yml"
@@ -201,7 +203,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
             "head_branch": "main",
-            "head_sha": args.main_sha,
+            "head_sha": main_sha,
             "comment_titles": [],
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
@@ -216,7 +218,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": TEST_REPO,
             "head_owner": "JacobDomagala",
             "head_branch": "test-static-analysis",
-            "head_sha": args.test_static_sha,
+            "head_sha": test_static_sha,
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
@@ -231,7 +233,7 @@ def build_scenarios(args: argparse.Namespace) -> list[dict[str, Any]]:
             "head_repo": "JacobDTest/TestRepo",
             "head_owner": "JacobDTest",
             "head_branch": "test-branch-fork",
-            "head_sha": args.fork_sha,
+            "head_sha": fork_sha,
             "comment_titles": list(PYTHON_COMMENT_TITLES),
             "query_url": (
                 "https://github.com/JacobDomagala/TestRepo/actions/workflows/sa-fixture-python.yml"
@@ -301,6 +303,8 @@ def extract_run_metadata(run: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": run["id"],
         "workflow_id": run["workflow_id"],
+        "attempt": run["run_attempt"],
+        "started_at": run["run_started_at"],
         "html_url": run["html_url"],
         "status": run["status"],
         "conclusion": run.get("conclusion"),
@@ -315,13 +319,16 @@ def comments_by_title(
     matches: dict[str, list[dict[str, Any]]] = {title: [] for title in titles}
 
     for comment in comments:
+        if (comment.get("user") or {}).get("login") != "github-actions[bot]":
+            continue
         body = comment.get("body") or ""
         updated_at = parse_github_datetime(comment["updated_at"])
         if updated_after is not None and updated_at < updated_after:
             continue
 
+        heading = body.partition("\n")[0].strip()
         for title in titles:
-            if title in body:
+            if heading == report_heading(title):
                 matches[title].append(
                     {
                         "title": title,
@@ -338,7 +345,7 @@ def find_matching_comments(
     token: str, pr_number: int, run_metadata: dict[str, Any], titles: list[str]
 ) -> dict[str, dict[str, Any]]:
     comments = list_issue_comments(token, TEST_REPO, pr_number)
-    run_started_at = parse_github_datetime(run_metadata["created_at"])
+    run_started_at = parse_github_datetime(run_metadata["started_at"])
     recent_comments = comments_by_title(comments, titles, updated_after=run_started_at)
 
     latest_by_title: dict[str, dict[str, Any]] = {}
@@ -353,11 +360,16 @@ def fork_result_comments(token: str, pr_number: int, run: dict[str, Any]) -> lis
         f"<!-- static-analysis-workflow-{run['workflow_id']} -->\n"
         f"Static analysis **{run['conclusion']}**. [View the report]({run['html_url']})."
     )
-    return [
-        {"title": "Analysis report", "url": comment["html_url"]}
+    marker = expected.splitlines()[0]
+    published = [
+        comment
         for comment in list_issue_comments(token, TEST_REPO, pr_number)
-        if (comment.get("user") or {}).get("login") == "github-actions[bot]" and comment.get("body") == expected
+        if (comment.get("user") or {}).get("login") == "github-actions[bot]"
+        and (comment.get("body") or "").startswith(marker)
     ]
+    if len(published) == 1 and published[0]["body"] == expected:
+        return [{"title": "Analysis report", "url": published[0]["html_url"]}]
+    return []
 
 
 def find_comment_links(
@@ -374,7 +386,7 @@ def find_comment_links(
 
 def collect_status(args: argparse.Namespace) -> int:
     triggered_at = parse_github_datetime(args.triggered_at)
-    scenarios = build_scenarios(args)
+    scenarios = build_scenarios(args.main_sha, args.test_static_sha, args.fork_sha)
     deadline = time.monotonic() + args.timeout_seconds
 
     while True:
@@ -402,7 +414,13 @@ def collect_status(args: argparse.Namespace) -> int:
                     args.token, scenario["head_owner"], scenario["head_branch"]
                 )
                 scenario["pr"] = (
-                    {"number": pr["number"], "html_url": pr["html_url"]} if pr else None
+                    {
+                        "number": pr["number"],
+                        "html_url": pr["html_url"],
+                        "merge_commit_sha": pr["merge_commit_sha"],
+                    }
+                    if pr and pr["head"]["sha"] == scenario["head_sha"]
+                    else None
                 )
             else:
                 scenario["pr"] = None
@@ -415,19 +433,34 @@ def collect_status(args: argparse.Namespace) -> int:
                 if run_metadata is None or run_metadata["status"] != "completed":
                     all_ready = False
 
-                if scenario["pr"] and run_metadata and run_metadata["status"] == "completed":
+                if (
+                    scenario["pr"]
+                    and run_metadata
+                    and run_metadata["status"] == "completed"
+                ):
                     pr_number = scenario["pr"]["number"]
                     if scenario["head_repo"] != TEST_REPO:
-                        scenario["comment_links"] = fork_result_comments(args.token, pr_number, run_metadata)
+                        scenario["comment_links"] = fork_result_comments(
+                            args.token, pr_number, run_metadata
+                        )
                         # The trusted publisher starts after the analysis run finishes.
                         if len(scenario["comment_links"]) != 1:
                             all_ready = False
                     else:
                         scenario["comment_links"] = find_comment_links(
-                            args.token, pr_number, run_metadata, scenario["comment_titles"]
+                            args.token,
+                            pr_number,
+                            run_metadata,
+                            scenario["comment_titles"],
                         )
+                        if len(scenario["comment_links"]) != len(
+                            scenario["comment_titles"]
+                        ):
+                            all_ready = False
                 else:
                     scenario["comment_links"] = []
+                    if scenario["event"] == "pull_request":
+                        all_ready = False
 
         if all_ready or time.monotonic() >= deadline:
             break
@@ -474,6 +507,9 @@ def scenario_verification_error(scenario: dict[str, Any]) -> str | None:
     if run["status"] != "completed":
         return "workflow run did not complete"
 
+    if run.get("conclusion") != "failure":
+        return f"expected findings to fail the workflow, got {run.get('conclusion')}"
+
     if scenario["event"] != "pull_request":
         return None
 
@@ -495,51 +531,19 @@ def display_status(scenario: dict[str, Any]) -> str:
             return "In progress"
         return "Needs attention"
 
-    run = scenario.get("run")
-    if run is None:
-        return "Waiting"
-
-    if scenario["event"] == "pull_request":
-        return "Comments captured"
-
-    if run.get("conclusion") == "success":
-        return "Completed"
-
-    return "Completed with findings"
-
-
-def verification_failures(status_data: dict[str, Any]) -> list[str]:
-    failures = []
-    for scenario in status_data["scenarios"]:
-        error = scenario_verification_error(scenario)
-        if error is not None:
-            failures.append(f"{scenario['label']}: {error}")
-    return failures
+    if "verified" not in scenario:
+        return "Awaiting verification"
+    return "Verified" if scenario["verified"] else "Verification failed"
 
 
 def overall_status(status_data: dict[str, Any]) -> str:
-    scenarios = status_data["scenarios"]
-    if any(scenario.get("run") is None for scenario in scenarios):
-        return "Waiting for downstream workflow runs to appear"
-    if any(
-        scenario["run"]["status"] != "completed"
-        for scenario in scenarios
-        if scenario.get("run") is not None
-    ):
-        return "Waiting for downstream workflows to finish"
-
-    failures = verification_failures(status_data)
-    if failures:
-        return "Completed with missing verification artifacts"
-
-    if any(
-        scenario["run"].get("conclusion") != "success"
-        for scenario in scenarios
-        if scenario.get("run") is not None
-    ):
-        return "Completed, findings were reported as expected"
-
-    return "Completed successfully"
+    if status_data.get("timed_out"):
+        return "Timed out waiting for downstream results"
+    if status_data.get("verified") is True:
+        return "All downstream results verified"
+    if status_data.get("verified") is False:
+        return "Result verification failed"
+    return "Waiting for downstream results"
 
 
 def render_link_cell(label: str, url: str) -> str:
@@ -593,8 +597,8 @@ def slugify_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
-def fixture_path(fixtures_dir: str, scenario_key: str, title: str) -> Path:
-    return Path(fixtures_dir) / f"{scenario_key}__{slugify_title(title)}.md"
+def report_heading(title: str) -> str:
+    return f'## <p align="center"><b> :zap: {title} :zap: </b></p>'
 
 
 def normalize_comment_body(body: str) -> str:
@@ -604,94 +608,195 @@ def normalize_comment_body(body: str) -> str:
         "[cppcoreguidelines-special-member-functions,hicpp-special-member-functions,",
         "[cppcoreguidelines-special-member-functions,",
     )
-    normalized = re.sub(
-        r"(https://github\.com/[^/]+/[^/]+/blob/)[0-9a-f]{40}(/)",
-        r"\1<SHA>\2",
-        normalized,
-    )
     normalized = "\n".join(line.rstrip() for line in normalized.split("\n")).strip()
     return normalized + "\n"
 
 
-def verify_comments(args: argparse.Namespace) -> int:
-    with open(args.status_file, "r", encoding="utf-8") as file:
-        status_data = json.load(file)
+# Keys are action step names in the reusable TestRepo workflow.
+STEP_TITLES = {
+    CPP_WORKFLOW_FILE: {
+        "Analyze the CMake project": CPP_COMMENT_TITLES[0],
+        "Analyze the user compilation database": CPP_COMMENT_TITLES[1],
+    },
+    PYTHON_WORKFLOW_FILE: {"Run Pylint": PYTHON_COMMENT_TITLES[0]},
+}
 
-    fixtures_dir = Path(args.fixtures_dir)
-    failures = []
-    diff_output_lines = []
 
-    for scenario in status_data["scenarios"]:
-        if scenario["event"] != "pull_request":
-            continue
-
-        run = scenario.get("run")
-        pr = scenario.get("pr")
-        if run is None or pr is None:
-            failures.append(
-                f"{scenario['label']}: can not verify comments without a completed run and PR"
+def step_logs(token, job_id, steps):
+    # gh run view can label lines UNKNOWN STEP when the run archive has only
+    # whole-job logs. Read the verified job and use the runner's action groups.
+    output = subprocess.check_output(
+        [
+            "gh",
+            "api",
+            "--allow-escape-sequences",
+            f"repos/{TEST_REPO}/actions/jobs/{job_id}/logs",
+        ],
+        env={**os.environ, "GH_TOKEN": token},
+        text=True,
+    )
+    by_title = {title: step for step, title in steps.items()}
+    logs = {}
+    in_action_inputs = False
+    step = None
+    for raw in output.splitlines():
+        line = LOG_PREFIX_PATTERN.sub("", raw)
+        if line.startswith("##[group]Run ") or line == "Post job cleanup.":
+            in_action_inputs = line.startswith(
+                "##[group]Run JacobDomagala/StaticAnalysis@"
             )
-            continue
+            step = None
+        elif in_action_inputs:
+            if line == "##[endgroup]":
+                in_action_inputs = False
+            elif line.startswith("  comment_title: "):
+                step = by_title.get(line.removeprefix("  comment_title: "))
+                if step:
+                    if step in logs:
+                        raise ValueError(f"{step}: duplicate action invocation")
+                    logs[step] = []
+        elif step:
+            logs[step].append(line)
+    return logs
 
-        if scenario["head_repo"] != TEST_REPO:
-            if len(fork_result_comments(args.token, pr["number"], run)) != 1:
-                failures.append(f"{scenario['label']}: expected one publisher comment linking to this run")
-            continue
 
-        pr_comments = list_issue_comments(args.token, TEST_REPO, pr["number"])
-        title_matches = comments_by_title(pr_comments, scenario["comment_titles"])
+def verify_analysis_steps(token, run, job_name, steps):
+    jobs = github_request(
+        token,
+        "GET",
+        f"/repos/{TEST_REPO}/actions/runs/"
+        f"{run['id']}/attempts/{run['attempt']}/jobs",
+    )["jobs"]
+    active = [job for job in jobs if job["conclusion"] != "skipped"]
+    if (
+        len(active) != 1
+        or active[0]["name"] != job_name
+        or active[0]["conclusion"] != "failure"
+    ):
+        raise ValueError(f"expected one active job named {job_name}")
+    outcomes = {s["name"]: s["conclusion"] for s in active[0]["steps"]}
+    for step in steps:
+        if outcomes.get(step) != "failure":
+            raise ValueError(
+                f"{step}: expected failure for findings, got {outcomes.get(step)}"
+            )
+    for step, outcome in outcomes.items():
+        if step not in steps and outcome not in ("success", "skipped"):
+            raise ValueError(f"unexpected {outcome} in {step}")
+    return active[0]["id"]
 
-        for title in scenario["comment_titles"]:
-            fixture = fixture_path(str(fixtures_dir), scenario["key"], title)
-            if title not in title_matches:
-                failures.append(f"{scenario['label']} / {title}: comment was not found")
-                continue
 
-            if not fixture.exists():
-                failures.append(f"{scenario['label']} / {title}: fixture is missing at {fixture}")
-                continue
+def fork_report(lines, title):
+    headings = [
+        i for i, line in enumerate(lines) if line.rstrip() == report_heading(title)
+    ]
+    if len(headings) != 1:
+        raise ValueError(f"{title}: expected one fork report")
+    # The database patcher may flush its informational message after the report.
+    return "\n".join(
+        line
+        for line in lines[headings[0] :]
+        if not line.startswith("[INFO] Patching compile_commands.json:")
+    )
 
-            matches = title_matches[title]
-            if len(matches) != 1:
-                failures.append(
-                    f"{scenario['label']} / {title}: expected exactly one matching comment, found {len(matches)}"
-                )
-                continue
 
-            actual = normalize_comment_body(matches[0]["body"])
-            expected = normalize_comment_body(fixture.read_text(encoding="utf-8"))
+def verify_scenario(token, scenario, fixtures_dir, console_dir):
+    run = scenario["run"]
+    steps = STEP_TITLES[scenario["workflow_file"]]
+    is_push = scenario["event"] == "push"
+    is_fork = scenario["head_repo"] != TEST_REPO
+    job_name = "read-only / analyze" if is_push or is_fork else "same-repo-pr / analyze"
+    job_id = verify_analysis_steps(token, run, job_name, steps)
+    logs = step_logs(token, job_id, steps) if is_push or is_fork else {}
+    if is_fork and len(fork_result_comments(token, scenario["pr"]["number"], run)) != 1:
+        raise ValueError("expected one publisher comment linking to this run")
+    if not (is_push or is_fork):
+        comments = list_issue_comments(token, TEST_REPO, scenario["pr"]["number"])
+        matches = comments_by_title(comments, scenario["comment_titles"])
 
-            if actual != expected:
-                failures.append(f"{scenario['label']} / {title}: comment body does not match fixture")
-                diff_output_lines.extend(
-                    [
-                        f"=== {scenario['label']} / {title} ===",
-                        *difflib.unified_diff(
-                            expected.splitlines(),
-                            actual.splitlines(),
-                            fromfile=str(fixture),
-                            tofile=f"actual:{scenario['key']}:{title}",
-                            lineterm="",
-                        ),
-                        "",
-                    ]
-                )
-
-    if args.diff_output:
-        Path(args.diff_output).write_text(
-            "\n".join(diff_output_lines).rstrip() + ("\n" if diff_output_lines else ""),
-            encoding="utf-8",
+    diffs = []
+    for step, title in steps.items():
+        name = f"{scenario['key']}__{slugify_title(title)}"
+        if is_push:
+            fixture = console_dir / (name + ".txt")
+            actual = normalize_console_output("\n".join(logs.get(step, [])))
+            expected = fixture.read_text(encoding="utf-8")
+        else:
+            fixture = fixtures_dir / (name + ".md")
+            expected = fixture.read_text(encoding="utf-8")
+            if is_fork:
+                lines = logs.get(step, [])
+                actual = fork_report(lines, title)
+                expected = expected.replace("<SHA>", scenario["head_sha"])
+            else:
+                found = matches.get(title, [])
+                if len(found) != 1 or not (
+                    run["started_at"] <= found[0]["updated_at"] <= run["updated_at"]
+                ):
+                    raise ValueError(
+                        f"{step}: expected one bot comment updated by this run"
+                    )
+                actual = found[0]["body"]
+                merge_sha = scenario["pr"].get("merge_commit_sha")
+                if not merge_sha:
+                    raise ValueError(f"{step}: missing PR merge commit")
+                expected = expected.replace("<SHA>", merge_sha)
+            expected = normalize_comment_body(expected)
+            actual = normalize_comment_body(actual)
+        diffs.extend(
+            difflib.unified_diff(
+                expected.splitlines(),
+                actual.splitlines(),
+                fromfile=str(fixture),
+                tofile=f"{job_name} / {step}",
+                lineterm="",
+            )
         )
+    return diffs
 
+
+def verify_results(args: argparse.Namespace) -> int:
+    path = Path(args.status_file)
+    status = json.loads(path.read_text(encoding="utf-8"))
+    failures = []
+    for scenario in status["scenarios"]:
+        try:
+            error = scenario_verification_error(scenario)
+            if error:
+                raise ValueError(error)
+            differences = verify_scenario(
+                args.token,
+                scenario,
+                Path(args.fixtures_dir),
+                Path(args.console_fixtures_dir),
+            )
+        except (
+            ValueError,
+            RuntimeError,
+            OSError,
+            subprocess.CalledProcessError,
+        ) as error:
+            differences = [str(error)]
+        scenario["verified"] = not differences
+        if differences:
+            failures.extend([scenario["label"], *differences, ""])
+    expected_keys = {s["key"] for s in build_scenarios()}
+    keys = [s["key"] for s in status["scenarios"]]
+    if set(keys) != expected_keys or len(keys) != len(expected_keys):
+        failures.append("Expected one result for every TestRepo scenario")
+    if status["timed_out"]:
+        failures.append("Downstream collection incomplete")
+    status["verified"] = not failures
+    path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    details = re.sub(
+        r"[\x00-\x08\x0b-\x1f\x7f-\x9f]",
+        lambda match: ascii(match.group())[1:-1],
+        "\n".join(failures),
+    )
+    Path(args.diff_output).write_text(details, encoding="utf-8")
     if failures:
-        for failure in failures:
-            print(failure)
-        if diff_output_lines:
-            print("\nSnapshot diffs:\n")
-            print("\n".join(diff_output_lines))
-        return 1
-
-    return 0
+        print(details)
+    return int(bool(failures))
 
 
 def render_comment_body(
@@ -770,19 +875,6 @@ def upsert_comment(args: argparse.Namespace) -> int:
     return 0
 
 
-def assert_success(args: argparse.Namespace) -> int:
-    with open(args.status_file, "r", encoding="utf-8") as file:
-        status_data = json.load(file)
-
-    failures = verification_failures(status_data)
-
-    if failures:
-        for failure in failures:
-            print(failure)
-        return 1
-    return 0
-
-
 def main() -> int:
     args = parse_args()
 
@@ -790,10 +882,8 @@ def main() -> int:
         return collect_status(args)
     if args.command == "upsert-comment":
         return upsert_comment(args)
-    if args.command == "verify-comments":
-        return verify_comments(args)
-    if args.command == "assert-success":
-        return assert_success(args)
+    if args.command == "verify-results":
+        return verify_results(args)
 
     raise RuntimeError(f"Unsupported command {args.command}")
 

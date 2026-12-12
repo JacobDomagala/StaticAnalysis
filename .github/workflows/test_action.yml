@@ -16,6 +16,16 @@ permissions:
   pull-requests: write
 
 jobs:
+  image-tests:
+    name: Test action image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t static-analysis-integration:test .
+      - run: python3 .github/tests/test_action_image.py -v
+
   check:
     name: Test Action
     runs-on: ubuntu-24.04
@@ -123,6 +133,34 @@ jobs:
             --timeout-seconds 600 \
             --output "$RUNNER_TEMP/testrepo_completed.json"
 
+      - name: Verify TestRepo analysis results
+        env:
+          TEST_TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -euo pipefail
+
+          diff_file="$RUNNER_TEMP/testrepo_comment_diff.txt"
+          status=0
+
+          python3 .github/scripts/testrepo_status.py verify-results \
+            --token "$TEST_TOKEN" \
+            --status-file "$RUNNER_TEMP/testrepo_completed.json" \
+            --fixtures-dir ".github/testrepo_comment_fixtures" \
+            --console-fixtures-dir ".github/testrepo_console_fixtures" \
+            --diff-output "$diff_file" || status=$?
+
+          if [ -s "$diff_file" ]; then
+            {
+              echo "### TestRepo result differences"
+              echo
+              echo '```diff'
+              cat "$diff_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit "$status"
+
       - name: Update status comment
         if: always() && github.event_name == 'pull_request'
         env:
@@ -142,36 +180,3 @@ jobs:
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             --run-label "${{ github.workflow }} #${{ github.run_number }}" \
             --status-file "$status_file"
-
-      - name: Verify generated TestRepo comments
-        env:
-          TEST_TOKEN: ${{ secrets.TOKEN }}
-        run: |
-          set -euo pipefail
-
-          diff_file="$RUNNER_TEMP/testrepo_comment_diff.txt"
-          status=0
-
-          python3 .github/scripts/testrepo_status.py verify-comments \
-            --token "$TEST_TOKEN" \
-            --status-file "$RUNNER_TEMP/testrepo_completed.json" \
-            --fixtures-dir ".github/testrepo_comment_fixtures" \
-            --diff-output "$diff_file" || status=$?
-
-          if [ -s "$diff_file" ]; then
-            {
-              echo "### TestRepo Comment Snapshot Diff"
-              echo
-              echo '```diff'
-              cat "$diff_file"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          exit "$status"
-
-      - name: Verify downstream workflow results
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/testrepo_status.py assert-success \
-            --status-file "$RUNNER_TEMP/testrepo_completed.json"

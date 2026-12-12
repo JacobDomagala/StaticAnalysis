@@ -16,6 +16,7 @@ on:
       - entrypoint.sh
       - src/**
       - docker/static_analysis.dockerfile
+      - .github/tests/test_action_image.py
       - .github/scripts/verify_console_output.py
       - .github/testrepo_console_fixtures/**
       - .github/workflows/build_static_analysis_image.yml
@@ -42,10 +43,15 @@ jobs:
             --tag static-analysis-base:ci \
             .
 
-      - name: Verify image exists
+      - name: Verify installed toolchain
         run: |
           set -euo pipefail
-          docker image inspect static-analysis-base:ci >/dev/null
+          docker run --rm static-analysis-base:ci sh -ec '
+            cppcheck --version
+            clang-tidy --version
+            pylint --version
+            python3 -c "from importlib.metadata import version; print(version(\"PyGithub\"))"
+          '
 
       - name: Print image size
         run: |
@@ -92,6 +98,11 @@ jobs:
             --build-arg BASE_IMAGE=static-analysis-base:ci \
             --tag static-analysis-action:ci \
             .
+
+      - name: Test action with the candidate base image
+        env:
+          SA_TEST_IMAGE: static-analysis-action:ci
+        run: python3 .github/tests/test_action_image.py -v
 
       - name: Smoke test action on TestRepo
         run: |
