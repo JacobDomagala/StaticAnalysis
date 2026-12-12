@@ -6,8 +6,9 @@ import re
 import sys
 from pathlib import Path
 
-ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-LOG_PREFIX_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s+")
+# gh run view may render ESC in caret notation.
+ANSI_PATTERN = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*[A-Za-z]")
+LOG_PREFIX_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ")
 SHA_PATTERN = re.compile(
     r"(https://github\.com/[^/]+/[^/]+/blob/)[0-9a-f]{40}(/)"
 )
@@ -52,7 +53,9 @@ def _canonical_issue_line(line: str) -> str | None:
 
 def normalize_console_output(output: str) -> str:
     normalized = ANSI_PATTERN.sub("", output)
-    marker_index = normalized.rfind(REPORT_MARKER)
+    marker_index = normalized.find(REPORT_MARKER)
+    if normalized.count(REPORT_MARKER) > 1:
+        raise ValueError("Expected one console report from this analysis step")
     if marker_index == -1:
         raise RuntimeError(f"Console output does not contain '{REPORT_MARKER}'")
 
@@ -71,9 +74,12 @@ def normalize_console_output(output: str) -> str:
                 lines.append(line)
                 continue
 
+            if line.startswith("[INFO] Patching compile_commands.json:"):
+                continue
             issue_line = _canonical_issue_line(line)
-            if issue_line is not None:
-                lines.append(issue_line)
+            if issue_line is None:
+                raise ValueError(f"Unexpected line in console report: {line}")
+            lines.append(issue_line)
 
     return "\n".join(lines).strip() + "\n"
 
