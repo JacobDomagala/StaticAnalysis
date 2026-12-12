@@ -626,7 +626,12 @@ def step_logs(token, job_id, steps):
     # gh run view can label lines UNKNOWN STEP when the run archive has only
     # whole-job logs. Read the verified job and use the runner's action groups.
     output = subprocess.check_output(
-        ["gh", "api", f"repos/{TEST_REPO}/actions/jobs/{job_id}/logs"],
+        [
+            "gh",
+            "api",
+            "--allow-escape-sequences",
+            f"repos/{TEST_REPO}/actions/jobs/{job_id}/logs",
+        ],
         env={**os.environ, "GH_TOKEN": token},
         text=True,
     )
@@ -783,7 +788,11 @@ def verify_results(args: argparse.Namespace) -> int:
         failures.append("Downstream collection incomplete")
     status["verified"] = not failures
     path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
-    details = "\n".join(failures)
+    details = re.sub(
+        r"[\x00-\x08\x0b-\x1f\x7f-\x9f]",
+        lambda match: ascii(match.group())[1:-1],
+        "\n".join(failures),
+    )
     Path(args.diff_output).write_text(details, encoding="utf-8")
     if failures:
         print(details)

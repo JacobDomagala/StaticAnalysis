@@ -196,7 +196,13 @@ def test_cpp_job_log_separates_the_two_analysis_steps(monkeypatch):
         for title in steps.values()
     ]
     log = "\n".join([*blocks, "Post job cleanup.", "cleanup output"])
-    monkeypatch.setattr(verifier.subprocess, "check_output", lambda *a, **k: log)
+
+    def fetch_log(command, **_kwargs):
+        assert "--allow-escape-sequences" in command
+        assert command[-1].endswith("/jobs/123/logs")
+        return log
+
+    monkeypatch.setattr(verifier.subprocess, "check_output", fetch_log)
     assert verifier.step_logs("", 123, steps) == {
         step: [f"report for {title}"] for step, title in steps.items()
     }
