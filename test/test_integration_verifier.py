@@ -56,6 +56,7 @@ def test_verify_push_output_and_step_outcome(monkeypatch, scenario, defect):
     entry = scenario["push-main-python"]
     entry["run"] = {"id": 123, "attempt": 2}
     job = {
+        "id": 789,
         "name": "read-only / analyze",
         "conclusion": "failure",
         "steps": [{"name": "Run Pylint", "conclusion": "failure"}],
@@ -72,7 +73,16 @@ def test_verify_push_output_and_step_outcome(monkeypatch, scenario, defect):
     elif defect == "wrong job":
         job["name"] = "same-repo-pr / analyze"
 
-    log = "\n".join(f"read-only / analyze\tRun Pylint\t{line}" for line in lines)
+    job_lines = [
+        "##[group]Run JacobDomagala/StaticAnalysis@abc",
+        "with:",
+        "  comment_title: Python",
+        "##[endgroup]",
+        *lines,
+        "Post job cleanup.",
+        "Cleaning up orphan processes",
+    ]
+    log = "\n".join(f"2026-12-12T10:09:10.1234567Z {line}" for line in job_lines)
     monkeypatch.setattr(verifier.subprocess, "check_output", lambda *a, **k: log)
     monkeypatch.setattr(verifier, "github_request", lambda *a: {"jobs": [job]})
     if defect in ("missing step", "setup failure", "wrong job"):
@@ -116,6 +126,7 @@ def test_same_repo_comment_belongs_to_run(monkeypatch, scenario, defect):
     }
     comments = [comment, comment] if defect == "duplicate" else [comment]
     job = {
+        "id": 789,
         "name": "same-repo-pr / analyze",
         "conclusion": "failure",
         "steps": [{"name": "Run Pylint", "conclusion": "failure"}],
@@ -161,21 +172,40 @@ def test_fork_requires_report_and_publisher_comment(monkeypatch, scenario, defec
     }
     comments = [comment, comment] if defect == "duplicate link" else [comment]
     job = {
+        "id": 789,
         "name": "read-only / analyze",
         "conclusion": "failure",
         "steps": [{"name": "Run Pylint", "conclusion": "failure"}],
     }
     monkeypatch.setattr(verifier, "github_request", lambda *a: {"jobs": [job]})
     monkeypatch.setattr(verifier, "list_issue_comments", lambda *a: comments)
-    monkeypatch.setattr(
-        verifier, "step_logs", lambda *a: {(job["name"], "Run Pylint"): log}
-    )
+    monkeypatch.setattr(verifier, "step_logs", lambda *a: {"Run Pylint": log})
     if defect in ("old link", "duplicate link", "missing report"):
         with pytest.raises(ValueError):
             verifier.verify_scenario("", entry, directory, directory)
     else:
         diffs = verifier.verify_scenario("", entry, directory, directory)
         assert bool(diffs) == (defect == "wrong diagnostic")
+
+
+def test_cpp_job_log_separates_the_two_analysis_steps(monkeypatch):
+    steps = verifier.STEP_TITLES[verifier.CPP_WORKFLOW_FILE]
+    blocks = [
+        f"##[group]Run JacobDomagala/StaticAnalysis@abc\nwith:\n  comment_title: {title}\n"
+        f"##[endgroup]\nreport for {title}"
+        for title in steps.values()
+    ]
+    log = "\n".join([*blocks, "Post job cleanup.", "cleanup output"])
+
+    def fetch_log(command, **_kwargs):
+        assert "--allow-escape-sequences" in command
+        assert command[-1].endswith("/jobs/123/logs")
+        return log
+
+    monkeypatch.setattr(verifier.subprocess, "check_output", fetch_log)
+    assert verifier.step_logs("", 123, steps) == {
+        step: [f"report for {title}"] for step, title in steps.items()
+    }
 
 
 def test_missing_scenario_fails_the_workflow(tmp_path):

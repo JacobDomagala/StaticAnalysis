@@ -1,6 +1,6 @@
 FROM ubuntu:24.04 AS cppcheck-builder
 
-ARG CPPCHECK_VERSION=2.20.0
+ARG CPPCHECK_VERSION=2.22.0
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -14,7 +14,7 @@ RUN apt-get update \
 
 WORKDIR /tmp
 
-RUN git clone --branch "${CPPCHECK_VERSION}" --depth 1 https://github.com/danmar/cppcheck.git \
+RUN git clone --branch "${CPPCHECK_VERSION}" --depth 1 https://github.com/cppcheck-opensource/cppcheck.git \
     && cmake -S /tmp/cppcheck -B /tmp/cppcheck/build -G Ninja \
         -DCMAKE_BUILD_TYPE=MinSizeRel \
         -DCMAKE_INSTALL_PREFIX=/opt/cppcheck \
@@ -25,6 +25,8 @@ RUN git clone --branch "${CPPCHECK_VERSION}" --depth 1 https://github.com/danmar
 
 FROM ubuntu:24.04 AS python-tools-builder
 
+ARG PYLINT_VERSION=4.2.0
+ARG PYGITHUB_VERSION=2.11.0
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
@@ -35,8 +37,8 @@ RUN apt-get update \
         python3-pip \
     && python3 -m pip install --break-system-packages --no-cache-dir --no-compile \
         --target /opt/python-tools \
-        PyGithub \
-        pylint \
+        "PyGithub==${PYGITHUB_VERSION}" \
+        "pylint==${PYLINT_VERSION}" \
     && find /opt/python-tools -type d -name "__pycache__" -prune -exec rm -rf {} + \
     && find /opt/python-tools -type f -name "*.pyc" -delete \
     && rm -rf /var/lib/apt/lists/*

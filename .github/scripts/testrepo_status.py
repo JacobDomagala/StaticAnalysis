@@ -622,26 +622,41 @@ STEP_TITLES = {
 }
 
 
-def step_logs(token, run):
+def step_logs(token, job_id, steps):
+    # gh run view can label lines UNKNOWN STEP when the run archive has only
+    # whole-job logs. Read the verified job and use the runner's action groups.
     output = subprocess.check_output(
         [
             "gh",
-            "run",
-            "view",
-            str(run["id"]),
-            "--repo",
-            TEST_REPO,
-            "--attempt",
-            str(run["attempt"]),
-            "--log",
+            "api",
+            "--allow-escape-sequences",
+            f"repos/{TEST_REPO}/actions/jobs/{job_id}/logs",
         ],
         env={**os.environ, "GH_TOKEN": token},
         text=True,
     )
+    by_title = {title: step for step, title in steps.items()}
     logs = {}
-    for line in output.splitlines():
-        job, step, content = line.split("\t", 2)
-        logs.setdefault((job, step), []).append(LOG_PREFIX_PATTERN.sub("", content))
+    in_action_inputs = False
+    step = None
+    for raw in output.splitlines():
+        line = LOG_PREFIX_PATTERN.sub("", raw)
+        if line.startswith("##[group]Run ") or line == "Post job cleanup.":
+            in_action_inputs = line.startswith(
+                "##[group]Run JacobDomagala/StaticAnalysis@"
+            )
+            step = None
+        elif in_action_inputs:
+            if line == "##[endgroup]":
+                in_action_inputs = False
+            elif line.startswith("  comment_title: "):
+                step = by_title.get(line.removeprefix("  comment_title: "))
+                if step:
+                    if step in logs:
+                        raise ValueError(f"{step}: duplicate action invocation")
+                    logs[step] = []
+        elif step:
+            logs[step].append(line)
     return logs
 
 
@@ -668,6 +683,7 @@ def verify_analysis_steps(token, run, job_name, steps):
     for step, outcome in outcomes.items():
         if step not in steps and outcome not in ("success", "skipped"):
             raise ValueError(f"unexpected {outcome} in {step}")
+    return active[0]["id"]
 
 
 def fork_report(lines, title):
@@ -690,8 +706,8 @@ def verify_scenario(token, scenario, fixtures_dir, console_dir):
     is_push = scenario["event"] == "push"
     is_fork = scenario["head_repo"] != TEST_REPO
     job_name = "read-only / analyze" if is_push or is_fork else "same-repo-pr / analyze"
-    verify_analysis_steps(token, run, job_name, steps)
-    logs = step_logs(token, run) if is_push or is_fork else {}
+    job_id = verify_analysis_steps(token, run, job_name, steps)
+    logs = step_logs(token, job_id, steps) if is_push or is_fork else {}
     if is_fork and len(fork_result_comments(token, scenario["pr"]["number"], run)) != 1:
         raise ValueError("expected one publisher comment linking to this run")
     if not (is_push or is_fork):
@@ -703,13 +719,13 @@ def verify_scenario(token, scenario, fixtures_dir, console_dir):
         name = f"{scenario['key']}__{slugify_title(title)}"
         if is_push:
             fixture = console_dir / (name + ".txt")
-            actual = normalize_console_output("\n".join(logs.get((job_name, step), [])))
+            actual = normalize_console_output("\n".join(logs.get(step, [])))
             expected = fixture.read_text(encoding="utf-8")
         else:
             fixture = fixtures_dir / (name + ".md")
             expected = fixture.read_text(encoding="utf-8")
             if is_fork:
-                lines = logs.get((job_name, step), [])
+                lines = logs.get(step, [])
                 actual = fork_report(lines, title)
                 expected = expected.replace("<SHA>", scenario["head_sha"])
             else:
@@ -772,7 +788,14 @@ def verify_results(args: argparse.Namespace) -> int:
         failures.append("Downstream collection incomplete")
     status["verified"] = not failures
     path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
-    Path(args.diff_output).write_text("\n".join(failures), encoding="utf-8")
+    details = re.sub(
+        r"[\x00-\x08\x0b-\x1f\x7f-\x9f]",
+        lambda match: ascii(match.group())[1:-1],
+        "\n".join(failures),
+    )
+    Path(args.diff_output).write_text(details, encoding="utf-8")
+    if failures:
+        print(details)
     return int(bool(failures))
 
 
