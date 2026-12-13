@@ -59,6 +59,32 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 
+FROM llvm-repo AS iwyu-builder
+
+ARG IWYU_VERSION=0.27
+
+RUN mv /llvm.gpg /usr/share/keyrings/llvm.gpg \
+    && mv /llvm.list /etc/apt/sources.list.d/llvm.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        clang-${CLANG_VERSION} \
+        cmake \
+        git \
+        libclang-${CLANG_VERSION}-dev \
+        llvm-${CLANG_VERSION}-dev \
+        ninja-build
+
+RUN git clone --branch "${IWYU_VERSION}" --depth 1 https://github.com/include-what-you-use/include-what-you-use.git /tmp/iwyu \
+    && cmake -S /tmp/iwyu -B /tmp/iwyu/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=MinSizeRel \
+        -DCMAKE_C_COMPILER=clang-${CLANG_VERSION} \
+        -DCMAKE_CXX_COMPILER=clang++-${CLANG_VERSION} \
+        -DCMAKE_PREFIX_PATH=/usr/lib/llvm-${CLANG_VERSION} \
+        -DIWYU_LINK_CLANG_DYLIB=ON \
+    && cmake --build /tmp/iwyu/build --target include-what-you-use --parallel 2 \
+    && strip /tmp/iwyu/build/bin/include-what-you-use
+
+
 FROM ubuntu:24.04 AS base
 
 ARG CLANG_VERSION=23
@@ -98,5 +124,7 @@ RUN apt-get update \
         /usr/share/doc/* \
         /usr/share/man/* \
         /usr/share/locale/*
+
+COPY --from=iwyu-builder /tmp/iwyu/build/bin/include-what-you-use /tmp/iwyu/iwyu_tool.py /usr/local/bin/
 
 WORKDIR /opt

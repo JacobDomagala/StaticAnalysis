@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -131,15 +132,58 @@ def compilation_database(workspace, temporary, files):
     entries = []
     for name in files:
         compiler = "clang" if name.endswith(".c") else "clang++"
+        # IWYU replaces the compiler executable, losing clang++'s header language.
+        language = ["-x", "c++-header"] if name.endswith((".h", ".hcc")) else []
         entries.append(
             {
                 "directory": str(workspace),
                 "file": name,
-                "arguments": [compiler, "-c", name],
+                "arguments": [compiler, *language, "-c", name],
             }
         )
     filtered.write_text(json.dumps(entries), encoding="utf-8")
     return filtered, False
+
+
+def run_iwyu(workspace, database):
+    """Run the IWYU driver and resolve its diagnostics relative to each build directory."""
+    groups: dict[str, list] = {}
+    for entry in json.loads(database.read_text(encoding="utf-8")):
+        groups.setdefault(entry["directory"], []).append(entry)
+
+    output = database.with_name("iwyu.txt")
+    group_database = database.with_name("iwyu.json")
+    status = 0
+    with output.open("w", encoding="utf-8") as log:
+        for directory, entries in groups.items():
+            group_database.write_text(json.dumps(entries), encoding="utf-8")
+            result = subprocess.run(
+                [
+                    "iwyu_tool.py",
+                    "-p",
+                    group_database,
+                    "-o",
+                    "clang-warning",
+                    "--",
+                    *arguments("IWYU_ARGS"),
+                ],
+                cwd=workspace,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            # Keep source diagnostics even when Clang reports a compilation error.
+            if result.returncode:
+                status = result.returncode
+                print(result.stdout, file=sys.stderr)
+            for line in result.stdout.splitlines():
+                match = re.match(r"(.+?)(:\d+:\d+: .*)", line)
+                if match:
+                    path = (Path(directory) / match[1]).resolve()
+                    if path.is_relative_to(workspace) and path.is_file():
+                        print(f"{path}{match[2]}", file=log)
+    return ["--iwyu", output, "--iwyu-status", str(status)]
 
 
 def analyze_cpp(workspace, files, temporary):
@@ -150,6 +194,7 @@ def analyze_cpp(workspace, files, temporary):
     cpp_output.touch()
     tidy_output.touch()
     tidy_status = 0
+    iwyu_options = []
     if files:
         database, project = compilation_database(workspace, temporary, files)
         if project:
@@ -197,6 +242,9 @@ def analyze_cpp(workspace, files, temporary):
             with tidy_output.open("rb") as log:
                 shutil.copyfileobj(log, sys.stderr.buffer)
 
+        if os.getenv("INPUT_USE_IWYU", "").lower() == "true":
+            iwyu_options = run_iwyu(workspace, database)
+
     return [
         "-cc",
         cpp_output,
@@ -206,6 +254,7 @@ def analyze_cpp(workspace, files, temporary):
         str(cpp_status),
         "--clang-status",
         str(tidy_status),
+        *iwyu_options,
     ]
 
 

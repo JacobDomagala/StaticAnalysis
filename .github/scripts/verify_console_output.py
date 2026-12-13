@@ -16,6 +16,7 @@ REPORT_MARKER = "##[error] Issues found!"
 RESULT_LABELS = (
     "cppcheck results:",
     "clang-tidy results:",
+    "include-what-you-use results:",
     "PyLint results:",
 )
 CPP_ISSUE_PATTERN = re.compile(

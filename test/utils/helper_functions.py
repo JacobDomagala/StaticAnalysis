@@ -8,7 +8,7 @@ def generate_comment(comment_title, content, issues_found, tool_name):
     expected_comment_body = (
         f'## <p align="center"><b> :zap: {comment_title} :zap: </b></p> \n\n'
     )
-    if tool_name == "clang-tidy":
+    if tool_name != "cppcheck":
         expected_comment_body += "\n\n *** \n"
 
     expected_comment_body += (

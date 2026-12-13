@@ -68,6 +68,9 @@ class ActionImageTests(unittest.TestCase):
             "--volume",
             f"{self.checkout}:{workspace}",
         ]
+        if env["INPUT_USE_CMAKE"] == "true":
+            # Keep root-owned CMake files out of the runner's temporary checkout.
+            command.extend(["--volume", f"{workspace}/build"])
         for key, value in env.items():
             command.extend(["--env", f"{key}={value}"])
         command.append(os.getenv("SA_TEST_IMAGE", "static-analysis-integration:test"))
@@ -86,6 +89,7 @@ class ActionImageTests(unittest.TestCase):
         (self.checkout / "excluded/broken.py").write_text("broken syntax !\n")
         for language, inputs in [
             ("C++", {}),
+            ("C++", {"use_iwyu": "true"}),
             ("Python", {"exclude_dir": "excluded"}),
             ("Python", {"python_dirs": "absent"}),
         ]:
@@ -93,6 +97,65 @@ class ActionImageTests(unittest.TestCase):
                 result = self.run_action(language, **inputs)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertNotIn("Issues found!", result.stdout)
+
+    def test_iwyu_is_opt_in_and_respects_pr_lines(self):
+        source = self.checkout / "source file.cpp"
+        source.write_text("#include <vector>\nint main() { return 0; }\n")
+        base = self.commit("existing include")
+        source.write_text(
+            "#include <vector>\n#include <map>\nint main() { return 0; }\n"
+        )
+        head = self.commit("added include")
+        result = self.run_action("C++")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.run_action(
+            "C++", fork=(base, head), use_iwyu="true", report_pr_changes_only="true"
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        report = (self.checkout / "summary").read_text()
+        self.assertIn("include-what-you-use found 1 issue!", report)
+        self.assertIn(f"/fork/fixture/blob/{head}/source%20file.cpp#L2", report)
+        self.assertIn("superfluous '#include <map>'", report)
+        self.assertNotIn("superfluous '#include <vector>'", report)
+
+        console = self.run_action(
+            "C++",
+            fork=(base, head),
+            use_iwyu="true",
+            report_pr_changes_only="true",
+            force_console_print="true",
+        )
+        self.assertEqual(console.returncode, 1, console.stdout)
+        self.assertIn("superfluous '#include <map>'", console.stdout)
+        self.assertNotIn("superfluous '#include <vector>'", console.stdout)
+
+    def test_iwyu_uses_cpp_for_standalone_headers(self):
+        (self.checkout / "example.h").write_text("#include <vector>\nclass Foo {};\n")
+        result = self.run_action("C++", use_iwyu="true")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("include-what-you-use results:", result.stdout)
+        self.assertIn(
+            "example.h:1:1: warning: superfluous '#include <vector>'", result.stdout
+        )
+
+    def test_iwyu_reports_missing_direct_include_with_cmake(self):
+        (self.checkout / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.20)\nproject(example LANGUAGES CXX)\n"
+            "add_executable(example main.cpp)\n"
+        )
+        (self.checkout / "value.h").write_text("struct Value { int n; };\n")
+        (self.checkout / "wrapper.h").write_text('#include "value.h"\n')
+        (self.checkout / "main.cpp").write_text(
+            '#include "wrapper.h"\nint main() { return Value{0}.n; }\n'
+        )
+        result = self.run_action(
+            "C++", use_cmake="true", use_iwyu="true", iwyu_args="-Xiwyu --no_fwd_decls"
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("include-what-you-use results:", result.stdout)
+        self.assertIn(
+            """main.cpp:1:1: warning: add '#include "value.h"'""", result.stdout
+        )
 
     def test_non_cmake_fallback_reports_real_diagnostic(self):
         (self.checkout / "source file.cpp").write_text(
@@ -216,7 +279,10 @@ class ActionImageTests(unittest.TestCase):
             )
         )
         result = self.run_action(
-            "C++", compile_commands="commands.json", init_script="init.sh"
+            "C++",
+            compile_commands="commands.json",
+            init_script="init.sh",
+            use_iwyu="true",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(
@@ -273,6 +339,11 @@ class ActionImageTests(unittest.TestCase):
                 "C++",
                 {"cppcheck_args": "--invalid-fixture-option"},
                 "Cppcheck exited with status",
+            ),
+            (
+                "C++",
+                {"use_iwyu": "true", "iwyu_args": "-Xiwyu --invalid-fixture-option"},
+                "include-what-you-use exited with status",
             ),
         ]:
             with self.subTest(language=language):

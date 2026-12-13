@@ -5,7 +5,7 @@
 # Static Analysis
 
 This GitHub Action is designed for **C++ and Python projects** and performs static analysis using:
-* [cppcheck](http://cppcheck.sourceforge.net/) and [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) for C++
+* [cppcheck](http://cppcheck.sourceforge.net/), [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) and optional [Include What You Use (IWYU)](https://include-what-you-use.org/) for C++
 * [pylint](https://pylint.readthedocs.io/en/latest/index.html) for Python
 
 It can be triggered by push and pull requests.
@@ -67,6 +67,10 @@ By default, **cppcheck** runs with the following flags:
 You can use the `cppcheck_args` input to set your own flags.
 
 **Clang-Tidy** uses the nearest `.clang-tidy` file. The action image provides `clang-analyzer-*` as a fallback for projects without a configuration file. Use `clang_tidy_args` to pass additional options.
+
+**Include What You Use (IWYU)** checks for missing or unnecessary includes and forward declarations. Enable it with `use_iwyu: true`. It uses the same compilation database and file selection as clang-tidy. Suggestions appear in a separate report section and fail the check. The action leaves your source files unchanged.
+
+With `report_pr_changes_only: true`, IWYU removals are reported on the original line. The IWYU driver assigns additions to line 1, so you only see those suggestions when line 1 changes. Run a full analysis to see all suggested additions.
 
 ---
 
@@ -151,6 +155,10 @@ jobs:
 
         # Optional Cppcheck arguments
         cppcheck_args: --enable=all --suppress=missingIncludeSystem
+
+        # Optional IWYU check. Prefer includes over forward declarations.
+        use_iwyu: true
+        iwyu_args: -Xiwyu --no_fwd_decls
 ```
 
 ## Inputs
@@ -165,6 +173,8 @@ jobs:
 | `init_script`           | Optional shell script that will be run before configuring project (i.e. running CMake command). This should be used, when the project requires some environmental set-up beforehand. Script will be run with 2 arguments: `root_dir`(root directory of user's code) and `build_dir`(build directory created for running SA). Note. `apt_pckgs` will run before this script, just in case you need some packages installed. Also this script will be run in the root of the project (`root_dir`) | `<empty>` |
 | `cppcheck_args`         | Cppcheck (space separated) arguments that will be used |`--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive`|
 | `clang_tidy_args`       | clang-tidy arguments that will be used (example: `-checks='*,fuchsia-*,google-*,zircon-*'` |`<empty>`|
+| `use_iwyu`              | Run include-what-you-use alongside cppcheck and clang-tidy. |`false`|
+| `iwyu_args`             | Extra compiler and IWYU arguments. Prefix each IWYU option with `-Xiwyu`, for example `-Xiwyu --no_fwd_decls`. |`<empty>`|
 | `report_pr_changes_only`| Only post the issues found within the changes introduced in this Pull Request. This means that only the issues found within the changed lines will po posted. Any other issues caused by these changes in the repository, won't be reported, so in general you should run static analysis on entire code base  |`false`|
 | `use_cmake`             | Determines wether CMake should be used to generate compile_commands.json file | `true` |
 | `cmake_args`            | Additional CMake arguments |`<empty>`|

@@ -172,3 +172,43 @@ def test_tool_failure_cannot_generate_a_clean_report(tmp_path, monkeypatch):
     )
     assert result.returncode != 0
     assert "Clang-Tidy exited with status 2" in result.stderr
+
+
+def test_iwyu_relative_diagnostics_and_filtered_database(tmp_path, monkeypatch):
+    workspace = tmp_path / "source tree"
+    entries = []
+    for folder in ("first", "second", "excluded"):
+        directory = workspace / folder
+        directory.mkdir(parents=True)
+        (directory / "same name.cpp").touch()
+        entries.append(
+            {
+                "directory": str(directory),
+                "file": "same name.cpp",
+                "arguments": ["clang++", "-c", "same name.cpp"],
+            }
+        )
+    original = workspace / "commands.json"
+    original.write_text(json.dumps(entries), encoding="utf-8")
+    monkeypatch.setenv("INPUT_COMPILE_COMMANDS", original.name)
+    monkeypatch.setenv("INPUT_IWYU_ARGS", '-Xiwyu "--mapping_file=a b.imp"')
+    selected = run_analysis.select_files(workspace, "excluded", None, "c++")
+    database, _ = run_analysis.compilation_database(workspace, tmp_path, selected)
+    diagnostic = ":3:1: warning: superfluous '#include <map>'"
+    seen = []
+
+    def driver(command, **_kwargs):
+        assert command[0] == "iwyu_tool.py"
+        assert command[-3:] == ["--", "-Xiwyu", "--mapping_file=a b.imp"]
+        group = Path(command[command.index("-p") + 1])
+        seen.extend(json.loads(group.read_text(encoding="utf-8")))
+        return subprocess.CompletedProcess(command, 0, f"same name.cpp{diagnostic}\n")
+
+    monkeypatch.setattr(run_analysis.subprocess, "run", driver)
+    _, output, _, status = run_analysis.run_iwyu(workspace, database)
+    assert status == "0"
+    assert seen == entries[:2]
+    assert output.read_text(encoding="utf-8").splitlines() == [
+        name + diagnostic for name in selected
+    ]
+    assert json.loads(original.read_text(encoding="utf-8")) == entries
