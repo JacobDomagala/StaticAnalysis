@@ -1,34 +1,172 @@
+# Static Analysis
+
 [![Linter](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/linter.yml/badge.svg?branch=master)](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/linter.yml?query=branch%3Amaster)
 [![Test Action](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/test_action.yml/badge.svg?branch=master)](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/test_action.yml?query=branch%3Amaster)
 [![Unit Tests](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/unit_tests.yml/badge.svg?branch=master)](https://github.com/JacobDomagala/StaticAnalysis/actions/workflows/unit_tests.yml?query=branch%3Amaster)
 
-# Static Analysis
+Check C++ and Python projects on pushes and pull requests. This GitHub Action reports the file, line and diagnostic for each finding. **Reported findings fail the check.**
 
-This GitHub Action is designed for **C++ and Python projects** and performs static analysis using:
-* [cppcheck](http://cppcheck.sourceforge.net/), [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) and optional [Include What You Use (IWYU)](https://include-what-you-use.org/) for C++
-* [pylint](https://pylint.readthedocs.io/en/latest/index.html) for Python
+| Language | Analyzers | Get started |
+| --- | --- | --- |
+| C++ | [Cppcheck](https://github.com/cppcheck-opensource/cppcheck), [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) and optional [Include What You Use](https://include-what-you-use.org/) | [Workflow](#c) · [Build options](#c-setup) |
+| Python | [Pylint](https://pylint.readthedocs.io/) | [Workflow](#python) · [Directory selection](#python-setup) |
 
-It can be triggered by push and pull requests.
+[Reports](#reports) · [PR comments](#pull-request-comments) · [Inputs](#inputs) · [Troubleshooting](#troubleshooting)
 
-For further information and guidance on setup and various inputs, please see the sections dedicated to each language ([**C++**](https://github.com/JacobDomagala/StaticAnalysis?tab=readme-ov-file#c) and [**Python**](https://github.com/JacobDomagala/StaticAnalysis?tab=readme-ov-file#python)).
+## Quick start
 
----
+Choose a workflow and save it under `.github/workflows/`. Both examples use read-only permissions and run on pull requests and pushes to `main` or `master`. Adjust `branches` to match your repository.
 
-## Pull Request Comment
+### C++
 
-The created comment will include code snippets and issue descriptions. When this action runs for the first time on a pull request, it creates a comment with the initial analysis results. Subsequent runs will update this same comment with the latest status.
-
-Fork pull requests run under `pull_request` with `permissions: { contents: read }`, checkout credentials disabled, and an empty `github_token` (the default for forks). The action writes the report to the job summary. With `force_console_print: true`, it writes to the log. Use `fetch-depth: 0` for PR-only analysis. Same-repository PRs can post directly when the job has `pull-requests: write` and console mode is off.
-
-### Migrating fork workflows
-
-Change the analysis trigger from `pull_request_target` to `pull_request`. The action rejects the old trigger before running project code. To post a link to each fork report, add the following second workflow to your default branch. Set `workflows` to the exact name of the analysis workflow. The publisher uses GitHub's run metadata to identify the open PR at the analyzed head commit. It never checks out the PR or downloads its artifacts. See [GitHub’s guidance on privileged workflows](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+Save as `.github/workflows/cpp-analysis.yml`. This example expects a `CMakeLists.txt` at the repository root. For standalone files, add `use_cmake: false` under `with` on the analysis step.
 
 ```yaml
-name: Publish static analysis
+name: C++ analysis
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: JacobDomagala/StaticAnalysis@master
+        with:
+          language: C++
+          github_token: ''
+```
+
+### Python
+
+Save as `.github/workflows/python-analysis.yml`. Set the required `python_dirs` input to `.` for the whole checkout or list directories such as `src tests`.
+
+```yaml
+name: Python analysis
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: JacobDomagala/StaticAnalysis@master
+        with:
+          language: Python
+          python_dirs: .
+          github_token: ''
+```
+
+**Mixed projects** can use both workflows so each check runs independently. If you enable [PR comments](#pull-request-comments), give each analysis a distinct `comment_title`, such as `C++ analysis` and `Python analysis`.
+
+## Reports
+
+| Run | Where to look |
+| --- | --- |
+| Push or other run without a PR number | Open the analysis step in the job log. |
+| Same-repository PR using the quick start | Open the job log. The examples explicitly pass an empty token. |
+| Same-repository PR with a writable token | Look for a PR comment. The action updates the bot comment matching `comment_title` on later runs. |
+| Fork PR | Open the workflow run's job summary. The action also prints the report in the log. |
+
+Set `force_console_print: true` to send findings to the log on every run. This also lets you see the full list when a long report reaches the PR comment size limit.
+
+For example, this [C++ log](.github/testrepo_console_fixtures/test-static-analysis__sa-cmake-output.txt) shows where a pointer was dereferenced and where it was assigned.
+
+```text
+/github/workspace/source.cpp:36: error: Null pointer dereference: ptr [nullPointer]
+/github/workspace/source.cpp:35: note: Assignment 'ptr=nullptr', assigned value is 0
+```
+
+See also the example [Python PR comment](.github/testrepo_comment_fixtures/test-static-analysis-python__python.md) and [fork summary](.github/testrepo_comment_fixtures/test-branch-fork__sa-cmake-output.md).
+
+### Report only changed lines
+
+To check new or edited lines on PRs and still run a full scan on pushes, replace the C++ quick start's `steps` with the following. For Python, keep `language: Python` and `python_dirs` on the analysis step.
+
+```yaml
+steps:
+  - uses: actions/checkout@v7
+    with:
+      fetch-depth: 0
+      persist-credentials: false
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+  - uses: JacobDomagala/StaticAnalysis@master
+    with:
+      language: C++
+      github_token: ''
+      report_pr_changes_only: ${{ github.event_name == 'pull_request' }}
+```
+
+[Full checkout history](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches) lets the action find the common ancestor. Checking out the PR head keeps line numbers aligned with the diff. The filter applies to both logs and PR reports. It can hide problems caused by a change if the diagnostic points to an unchanged line.
+
+## Pull request comments
+
+<details>
+<summary><strong>Post findings directly on same-repository PRs</strong></summary>
+
+Replace the `jobs` section of the C++ quick start with the following. Pushes and fork PRs keep read-only access. Only the job for trusted same-repository PRs receives `pull-requests: write` and uses the default GitHub token.
+
+```yaml
+jobs:
+  analyze:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.id != github.event.repository.id
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: JacobDomagala/StaticAnalysis@master
+        with:
+          language: C++
+          github_token: ''
+
+  comment:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: JacobDomagala/StaticAnalysis@master
+        with:
+          language: C++
+          comment_title: C++ analysis
+```
+
+For Python, set `language: Python` and `python_dirs` in both jobs and change the comment title.
+
+</details>
+
+<details>
+<summary><strong>Post a link to the job summary on fork PRs</strong></summary>
+
+Keep fork analysis on `pull_request` with `contents: read`, `persist-credentials: false` and an empty `github_token`. The action rejects a nonempty token on fork PRs and rejects [`pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before running project code.
+
+To post a link to the report, save this **separate workflow** as `.github/workflows/publish-analysis.yml` on your default branch. The entries in `workflows` must match the analysis workflows' `name` values. Keep only the names you use.
+
+```yaml
+name: Publish fork analysis
 on:
   workflow_run:
-    workflows: ["Static Analysis"]
+    workflows: ["C++ analysis", "Python analysis"]
     types: [completed]
 
 jobs:
@@ -38,203 +176,135 @@ jobs:
     uses: JacobDomagala/StaticAnalysis/.github/workflows/publish-fork-result.yml@master
 ```
 
-Note that the number of detected issues might cause the comment's body to exceed GitHub's character limit (currently 65,536 characters) per PR comment. If this occurs, the comment will contain issues up to the limit and indicate that the character limit was reached.
+The [publisher](.github/workflows/publish-fork-result.yml) uses GitHub metadata to find one open fork PR at the analyzed commit. It posts or updates a comment with the run status and a link. It skips stale or ambiguous matches and never checks out PR code or downloads artifacts.
 
----
+</details>
 
-## Output Example (C++)
-![output](https://github.com/JacobDomagala/StaticAnalysis/wiki/output_example.png)
+## C++ setup
 
----
+### Choose how to supply compiler flags
 
-## Non-Pull Request Events
+A compilation database (`compile_commands.json`) records each source file's include paths, macros and compiler flags. The action checks these options in order.
 
-For non-pull request events, the output will be printed directly to the GitHub Actions console. This behavior can also be forced using the `force_console_print` input.
+| Your project | What to set on the analysis step |
+| --- | --- |
+| Already generates a compilation database | Set `compile_commands: build/compile_commands.json`. This takes precedence over CMake. |
+| Uses a root `CMakeLists.txt` | Keep the defaults. The action configures CMake in `build/` with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`. |
+| Has standalone files and no database | Set `use_cmake: false`. The action uses basic Clang commands for clang-tidy and IWYU and passes files directly to Cppcheck. |
 
----
+Database paths must resolve inside the container, where the checkout lives at `/github/workspace`. If you generated the database elsewhere, add these inputs to the analysis step's `with` block to replace common source and build prefixes.
 
-## Output Example (C++)
-![output](https://github.com/JacobDomagala/StaticAnalysis/wiki/console_output_example.png)
+```yaml
+compile_commands: build/compile_commands.json
+compile_commands_replace_prefix: true
+```
 
----
+This rewrites the supplied file **in place**. It updates `file`, `directory` and `command` strings. If your database uses `arguments` arrays, adjust paths in those arrays yourself. Only matching entries are analyzed. A header-only selection with no matching entry uses the standalone fallback.
 
-# C++
+### Configure the analyzers
 
-While it's recommended that your project is CMake-based, it's not strictly required (see the [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) section below). We also recommend using a `.clang-tidy` file in your repository's root directory. If your project requires additional packages, you can install them using the `apt_pckgs` and/or `init_script` input variables (see the [**Workflow example**](https://github.com/JacobDomagala/StaticAnalysis#workflow-example) or [**Inputs**](https://github.com/JacobDomagala/StaticAnalysis#inputs) sections below).
+clang-tidy uses the nearest `.clang-tidy` file. The image provides `clang-analyzer-*` as a fallback. Setting `cppcheck_args` replaces the default flags listed in [C++ inputs](#c-inputs).
 
-By default, **cppcheck** runs with the following flags:
-```--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive```
-You can use the `cppcheck_args` input to set your own flags.
+### Enable Include What You Use (IWYU)
 
-**Clang-Tidy** uses the nearest `.clang-tidy` file. The action image provides `clang-analyzer-*` as a fallback for projects without a configuration file. Use `clang_tidy_args` to pass additional options.
+IWYU uses the same compilation database as clang-tidy. It suggests includes and forward declarations to add or remove, leaving your files unchanged. Add `use_iwyu: true` to the analysis step's `with` block. The optional second line asks IWYU to prefer includes over forward declarations.
 
-**Include What You Use (IWYU)** checks for missing or unnecessary includes and forward declarations. Enable it with `use_iwyu: true`. It uses the same compilation database and file selection as clang-tidy. Suggestions appear in a separate report section and fail the check. The action leaves your source files unchanged.
+```yaml
+use_iwyu: true
+iwyu_args: -Xiwyu --no_fwd_decls
+```
 
-With `report_pr_changes_only: true`, IWYU removals are reported on the original line. The IWYU driver assigns additions to line 1, so you only see those suggestions when line 1 changes. Run a full analysis to see all suggested additions.
+In changed-lines mode, IWYU reports removals on their original lines. Its driver assigns additions to line 1, so a PR that leaves line 1 unchanged can hide missing includes. Run a full scan to see all suggestions.
 
----
+### Install dependencies and generate headers
 
-## Using a Custom `compile_commands.json` File
+The analyzers run inside a Docker container. To install Boost headers and prepare a configuration file there, add these inputs under `with`.
 
-You can use a pre-generated `compile_commands.json` file with the `compile_commands` input. This is incredibly useful when you need **more control over your compilation database**, whether you're working with a complex build system, have a specific build configuration, or simply want to reuse a file generated elsewhere.
+```yaml
+apt_pckgs: libboost-dev
+init_script: ci/prepare-analysis.sh
+cmake_args: -DCMAKE_BUILD_TYPE=Debug
+```
 
-When using a custom `compile_commands.json` with this GitHub Action, you'll encounter a common technical challenge: a **mismatch between the directory where the file was originally generated and the path used by this GitHub Action** (specifically, inside its Docker container). This means the source file paths listed in your `compile_commands.json` might not be valid from the container's perspective.
+The action installs packages, creates `build/`, then sources `ci/prepare-analysis.sh` from the repository root before running CMake. The script receives the checkout directory as `$1` and the build directory as `$2`. For example, if you keep a default header in `ci/config.h`, the script can copy it into the build directory.
 
-To resolve this, you have two main options:
+```bash
+cp "$1/ci/config.h" "$2/config.h"
+```
 
-* **Manually replace the prefixes** in your `compile_commands.json` file (for example, change `/original/path/to/repo` to `/github/workspace`). This method gives you complete control over the path adjustments.
-* **Let the action try to replace the prefixes for you.** For simpler directory structures, you can enable this convenient feature using the `compile_commands_replace_prefix` input.
+## Python setup
 
----
+The action searches `python_dirs` recursively for `.py` files. Use `exclude_dir` to skip generated code or virtual environments. For a repository with a `.pylintrc` file, the analysis step could look like this.
 
-Beyond path adjustments, another important consideration when using a custom `compile_commands.json` file is **dependency resolution** for your static analysis tools. `clang-tidy` performs deep semantic analysis, which means it requires all necessary include files and headers to be found and accessible during its run. If these dependencies are missing or incorrectly referenced, `clang-tidy` may stop analyzing the affected file, leading to incomplete results. In contrast, `cppcheck` is generally more resilient to missing include paths, as it primarily focuses on lexical and syntactic analysis rather than full semantic parsing.
-
----
-
-## Workflow Example
-
-```yml
-name: Static Analysis
-
-on:
-  # Runs on 'push' events to specified branches. Output will be printed to the console.
-  push:
-    branches:
-      - develop
-      - master
-      - main
-
-  pull_request:
-
-permissions:
-  contents: read
-
-jobs:
-  static_analysis:
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-
-    - name: setup init_script
-      shell: bash
-      run: |
-        echo "#!/bin/bash
-
-        # Input args provided by StaticAnalysis action
-        root_dir=\${1}
-        build_dir=\${2}
-        echo \"Hello from the init script! First arg=\${root_dir} second arg=\${build_dir}\"
-
-        add-apt-repository ppa:oibaf/graphics-drivers
-        apt update && apt upgrade -y
-        apt install -y libvulkan1 mesa-vulkan-drivers vulkan-utils" > init_script.sh
-
-    - name: Run Static Analysis
-      uses: JacobDomagala/StaticAnalysis@master
-      with:
-        language: c++
-        github_token: ''
-
-        # Exclude any issues found in ${Project_root_dir}/lib
-        exclude_dir: lib
-
-        use_cmake: true
-
-        # Additional apt packages required before running CMake
-        apt_pckgs: software-properties-common libglu1-mesa-dev freeglut3-dev mesa-common-dev
-
-        # Optional shell script that runs AFTER 'apt_pckgs' and before CMake
-        init_script: init_script.sh
-
-        # Optional Clang-Tidy arguments
-        clang_tidy_args: -checks='*,fuchsia-*,google-*,zircon-*,abseil-*,modernize-use-trailing-return-type'
-
-        # Optional Cppcheck arguments
-        cppcheck_args: --enable=all --suppress=missingIncludeSystem
-
-        # Optional IWYU check. Prefer includes over forward declarations.
-        use_iwyu: true
-        iwyu_args: -Xiwyu --no_fwd_decls
+```yaml
+- uses: JacobDomagala/StaticAnalysis@master
+  with:
+    language: Python
+    github_token: ''
+    python_dirs: src tests
+    exclude_dir: src/generated
+    pylint_args: --rcfile=.pylintrc
 ```
 
 ## Inputs
 
-| Name                    | Description                        | Default value |
-|-------------------------|------------------------------------|---------------|
-| `github_token`          | Github token used for Github API requests |`github.token` for trusted runs, empty for fork PRs|
-| `pr_num`                | Pull request number for which the comment will be created |`${{github.event.pull_request.number}}`|
-| `comment_title`         | Title for comment with the raport. This should be an unique name | `Static analysis result` |
-| `exclude_dir`           | Directory which should be excluded from the raport | `<empty>` |
-| `apt_pckgs`             | Additional (space separated) packages that need to be installed in order for project to compile | `<empty>` |
-| `init_script`           | Optional shell script that will be run before configuring project (i.e. running CMake command). This should be used, when the project requires some environmental set-up beforehand. Script will be run with 2 arguments: `root_dir`(root directory of user's code) and `build_dir`(build directory created for running SA). Note. `apt_pckgs` will run before this script, just in case you need some packages installed. Also this script will be run in the root of the project (`root_dir`) | `<empty>` |
-| `cppcheck_args`         | Cppcheck (space separated) arguments that will be used |`--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive`|
-| `clang_tidy_args`       | clang-tidy arguments that will be used (example: `-checks='*,fuchsia-*,google-*,zircon-*'` |`<empty>`|
-| `use_iwyu`              | Run include-what-you-use alongside cppcheck and clang-tidy. |`false`|
-| `iwyu_args`             | Extra compiler and IWYU arguments. Prefix each IWYU option with `-Xiwyu`, for example `-Xiwyu --no_fwd_decls`. |`<empty>`|
-| `report_pr_changes_only`| Only post the issues found within the changes introduced in this Pull Request. This means that only the issues found within the changed lines will po posted. Any other issues caused by these changes in the repository, won't be reported, so in general you should run static analysis on entire code base  |`false`|
-| `use_cmake`             | Determines wether CMake should be used to generate compile_commands.json file | `true` |
-| `cmake_args`            | Additional CMake arguments |`<empty>`|
-| `force_console_print`   | Output the action result to console, instead of creating the comment |`false`|
-| `compile_commands`   | User generated compile_commands.json |`<empty>`|
-| `compile_commands_replace_prefix`   | Whether we should replace the prefix of files inside user generated compile_commands.json file |`false`|
+Set these [action inputs](action.yml) under `with`. A dash in the default column means the input is unset.
 
-**NOTE: `apt_pckgs` will run before `init_script`, just in case you need some packages installed before running the script**
+Use checkout-relative paths for directories. Separate them with spaces and quote names that contain spaces, for example `exclude_dir: 'vendor "generated files"'`. The action always skips the root `build/` directory when selecting source files.
 
-<br><br>
+### Shared inputs
 
-# Python
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `language` | `C++` | Select `C++` or `Python`, case-insensitively. |
+| `exclude_dir` | — | Skip directories during file selection. |
+| `report_pr_changes_only` | `false` | Limit findings to lines added or edited in a PR. |
+| `force_console_print` | `false` | Send results to the job log instead of a PR comment or summary. |
+| `comment_title` | `Static analysis result` | Identify the bot comment to create or update. |
+| `github_token` | `github.token` on trusted runs, empty for fork PRs | Authenticate PR comments. Set to `''` for read-only analysis. |
+| `apt_pckgs` | — | Install space-separated Ubuntu packages before setup. |
+| `init_script` | — | Source a Bash script before analysis. |
+| `verbose` | `false` | Log file counts and diagnostic details for debugging. |
 
+### C++ inputs
 
-## Workflow example
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `use_cmake` | `true` | Generate a compilation database unless you supply one. |
+| `cmake_args` | — | Pass additional arguments to CMake. |
+| `compile_commands` | — | Path to an existing compilation database. |
+| `compile_commands_replace_prefix` | `false` | Rewrite common path prefixes in the supplied database. |
+| `cppcheck_args` | `--enable=all --suppress=missingIncludeSystem --inline-suppr --inconclusive` | Set Cppcheck flags. |
+| `clang_tidy_args` | — | Pass options to `run-clang-tidy`, such as `-extra-arg=-std=c++20`. |
+| `use_iwyu` | `false` | Run Include What You Use alongside the other C++ analyzers. |
+| `iwyu_args` | — | Pass compiler flags and IWYU options. Prefix each IWYU option with `-Xiwyu`. |
 
-```yml
-name: Static Analysis
+### Python inputs
 
-on:
-  push:
-    branches:
-      - master
-  pull_request:
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `python_dirs` | — | **Required for Python.** Directories to scan, such as `src tests` or `.`. |
+| `pylint_args` | — | Pass options to Pylint, such as `--rcfile=.pylintrc`. |
 
-permissions:
-  contents: read
+### Pull request metadata
 
-jobs:
-  check:
-    name: Run Linter
-    runs-on: ubuntu-20.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
+GitHub supplies these values automatically for standard PR workflows. Most projects can leave them unchanged.
 
-      - name: CodeQuality
-        uses: JacobDomagala/StaticAnalysis@master
-        with:
-          language: "Python"
-          github_token: ''
-          pylint_args: "--rcfile=.pylintrc --recursive=true"
-          python_dirs: "src test"
-```
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `pr_num` | `github.event.pull_request.number` | PR number for the report. |
+| `repo` | `github.repository` | Repository that receives the comment. |
+| `pr_repo` | `github.event.pull_request.head.repo.full_name` | Source repository for fork links. |
+| `pr_head` | `github.event.pull_request.head.ref` | Head branch metadata. The action uses commit SHAs for PR diffs. |
 
-## Inputs
+## Troubleshooting
 
-| Name                    | Description                        | Default value |
-|-------------------------|------------------------------------|---------------|
-| `github_token`          | Github token used for Github API requests |`github.token` for trusted runs, empty for fork PRs|
-| `pr_num`                | Pull request number for which the comment will be created |`${{github.event.pull_request.number}}`|
-| `comment_title`         | Title for comment with the raport. This should be an unique name | `Static analysis result` |
-| `exclude_dir`           | Directory which should be excluded from the raport | `<empty>` |
-| `apt_pckgs`             | Additional (space separated) packages that need to be installed in order for project to compile | `<empty>` |
-| `init_script`           | Optional shell script that will be run before configuring project (i.e. running CMake command). This should be used, when the project requires some environmental set-up beforehand. Script will be run with 2 arguments: `root_dir`(root directory of user's code) and `build_dir`(build directory created for running SA). Note. `apt_pckgs` will run before this script, just in case you need some packages installed. Also this script will be run in the root of the project (`root_dir`) | `<empty>` |
-| `pylint_args`         | Pylint (space separated) arguments that will be used |`<empty>`|
-| `python_dirs`     | Directories that contain python files to be checked | `<empty>` |
-| `report_pr_changes_only`| Only post the issues found within the changes introduced in this Pull Request. This means that only the issues found within the changed lines will po posted. Any other issues caused by these changes in the repository, won't be reported, so in general you should run static analysis on entire code base  |`false`|
-| `force_console_print`   | Output the action result to console, instead of creating the comment |`false`|
-
-**NOTE: `apt_pckgs` will run before `init_script`, just in case you need some packages installed before running the script**
+| Symptom | What to check |
+| --- | --- |
+| The step fails without a findings report | Open the job log and look for the first setup or analyzer error. Missing dependencies and invalid flags can stop analysis before reporting. |
+| The check passes but scans no files | Set `verbose: true`. Check `python_dirs` and `exclude_dir`. C++ selection covers `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hpp` and `.hcc`. Python selection covers `.py`. |
+| CMake cannot find `CMakeLists.txt` | Supply `compile_commands` or set `use_cmake: false` for standalone files. |
+| `No selected source file matches an entry` | Compare the database's `directory` and `file` fields with the paths under `/github/workspace`. |
+| clang-tidy or IWYU cannot find a header | Check include paths in the database, install missing development packages with `apt_pckgs`, or generate headers in `init_script`. |
+| No PR comment appears | Check the [report destination](#reports), token permissions, and `force_console_print`. Fork reports go to the job summary by default. |
+| A PR misses an expected diagnostic | Try a full scan with `report_pr_changes_only: false`. The filter skips findings on unchanged lines. |
